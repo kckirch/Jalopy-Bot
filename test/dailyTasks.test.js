@@ -116,8 +116,8 @@ function assertDailySavedSearchNotifications(scenario, consoleCalls) {
   assert.equal(dmEmbed.fields[0].name, 'TOYOTA CAMRY (2004)');
   assert.match(dmEmbed.fields[0].value, /Yard: BOISE, Row: 77/);
   assert.match(dmEmbed.fields[0].value, /Notes: Needs tires/);
-  assert.equal(channelEmbed.title, 'New Vehicles Added Today');
-  assert.equal(channelEmbed.fields[0].name, 'TOYOTA CAMRY (2005)');
+  assert.equal(channelEmbed.title, 'Boise');
+  assert.ok(channelEmbed.description.includes('• `2005` **Toyota** *CAMRY*'));
 
   const logOutput = joinedConsoleText(consoleCalls);
   for (const privateValue of ['user-1', 'user#1', '111111111111111111']) {
@@ -150,7 +150,7 @@ test('daily notifications preserve explicit family and generation filters withou
   }
   assert.deepEqual(scenario.queryCalls[0], { yardId: 'ALL', make: 'ANY', model: 'ANY', yearRange: 'ANY', status: 'NEW' });
   assert.equal(scenario.channelSends.length, 1);
-  assert.equal(scenario.channelSends[0].payload.embeds[0].toJSON().title, 'New Vehicles Added Today');
+  assert.equal(scenario.channelSends[0].payload.embeds[0].toJSON().title, 'Boise');
 });
 
 test('notifyNewVehicles creates a new embed after every 25 vehicle fields', async () => {
@@ -190,8 +190,8 @@ test('notifyNewVehicles creates a new embed after every 25 vehicle fields', asyn
 
   const embeds = channelSends.flatMap((payload) => payload.embeds);
   assert.equal(embeds.length, 2);
-  assert.equal(embeds[0].toJSON().fields.length, 25);
-  assert.equal(embeds[1].toJSON().fields.length, 1);
+  assert.equal(embeds[0].data.description.match(/^• /gm).length, 25);
+  assert.equal(embeds[1].data.description.match(/^• /gm).length, 1);
 });
 
 test('notifyNewVehicles rejects when its channel is not configured', async () => {
