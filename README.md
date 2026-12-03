@@ -237,7 +237,7 @@ API downloads are generated from a separate snapshot containing only the
 
 ### Prerequisites
 
-- Node.js 20.19+, 22.13+, or 24.x (Node.js 24 LTS recommended)
+- Node.js 22.13+ (22.x) or 24.x (Node.js 24 LTS recommended)
 - npm
 - SQLite (for local development)
 
@@ -296,7 +296,7 @@ Run the live scrape smoke test against an isolated temporary DB:
 npm run smoke:live -- --location boise
 ```
 
-Pull requests run the full suite on Node.js 20, 22, and 24, plus coverage,
+Pull requests run the full suite on Node.js 22 and 24, plus coverage,
 lint, production dependency audit, and full-history secret scan gates. Keep
 branches short-lived and merge them only after CI passes.
 
