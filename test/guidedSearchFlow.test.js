@@ -84,13 +84,15 @@ test('family expansion is offered with results and saved as an explicit make-sco
   const legacyId = await searches.addSavedSearch('guided-user', 'Fixture', '1020', 'BOISE', 'BMW', '328I', '2008', 'ACTIVE', 'keep');
   const [legacyBefore] = await searches.getSavedSearches('guided-user');
   const search = await start({ make: 'BMW', model: '328I', year: '2006-2011' });
-  assert.equal(search.replies[0].embeds[0].data.fields.length, 1);
+  assert.match(search.replies[0].embeds[0].data.description, /328I/);
   const groupMenu = controls(search.replies[0]).find((control) => control.custom_id === 'search:group');
   assert.equal(groupMenu.options[0].value, 'FAMILY: 3 SERIES');
   const expanded = await click(search, 'group', { values: ['FAMILY: 3 SERIES'] });
-  assert.equal(expanded.updates[0].embeds[0].data.fields.length, 3);
-  assert.match(expanded.updates[0].embeds[0].data.description, /Years: 2006-2011.*Location: boise.*ACTIVE/);
-  assert.match(expanded.updates[0].embeds[0].data.description, /not just spelling variants/);
+  assert.match(expanded.updates[0].embeds[0].data.description, /330CI/);
+  const available = await click(search, 'next');
+  assert.match(available.updates[0].embeds[0].data.description, /328I/);
+  assert.match(available.updates[0].embeds[0].data.description, /M3/);
+  assert.match(expanded.updates[0].content, /2006-2011.*Boise.*All available.*not just spelling variants/i);
   await click(search, 'save');
   const rows = await searches.getSavedSearches('guided-user');
   assert.deepEqual(rows.find(({ id }) => id === legacyId), legacyBefore);
@@ -107,9 +109,9 @@ test('generation selection changes the displayed year range and survives save an
   const value = 'GENERATION: F3X (APPROX)';
   const chosen = await click(search, 'group', { values: [value] });
   const embed = chosen.updates[0].embeds[0].data;
-  assert.match(embed.description, /Years: 2012-2019.*Location: boise.*ACTIVE/);
-  assert.match(embed.description, /chassis is not verified.*overlap/);
-  assert.deepEqual(embed.fields.map(({ name }) => name).sort(), ['BMW 328I (2012)', 'BMW 335I (2014)']);
+  assert.match(chosen.updates[0].content, /2012-2019.*Boise.*All available.*chassis is not verified.*overlap/i);
+  assert.match(embed.description, /2012.*328I/);
+  assert.match(embed.description, /2014.*335I/);
   assert(!controls(chosen.updates[0]).some((control) => control.custom_id === 'search:any-year'));
   await click(search, 'save');
   const [saved] = await searches.getSavedSearches('guided-user');
@@ -120,7 +122,7 @@ test('generation selection changes the displayed year range and survives save an
   const reopened = session.buildSavedViewPayload();
   assert.match(reopened.embeds[0].data.description, /Approximate generation.*not verified/);
   session.activateResults(0, replay, []);
-  assert.match(session.buildResultsViewPayload().embeds[0].data.description, /Approximate generation.*not verified/);
+  assert.match(session.buildResultsViewPayload().content, /Approximate generation.*not verified/);
   session.activateResults(0, [], []);
   const empty = session.buildResultsViewPayload().embeds[0].data.description;
   assert.match(empty, /recognized/);
@@ -151,10 +153,10 @@ test('relaxing location or year changes only the selected filter and does not ed
   await click(search, 'save');
   const before = await searches.getSavedSearches('guided-user');
   const widerYear = await click(search, 'any-year');
-  assert.match(widerYear.updates[0].embeds[0].data.description, /Years: ANY.*Location: boise.*Status: NEW/);
+  assert.match(widerYear.updates[0].content, /^BMW 328I · .*Boise.* · New arrivals$/i);
   const widerLocation = await click(search, 'all-locations');
   assert.equal(widerLocation.updates[0].embeds[0].data.title, 'BMW 328I');
-  assert.match(widerLocation.updates[0].embeds[0].data.description, /Years: ANY.*Location: all.*Status: NEW/);
+  assert.equal(widerLocation.updates[0].content, 'BMW 328I · All · New arrivals');
   assert.deepEqual(await searches.getSavedSearches('guided-user'), before);
 });
 

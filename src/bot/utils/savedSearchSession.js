@@ -264,7 +264,8 @@ class SavedSearchSession {
     const currentSearch = this.getSearch();
     const card = this.#resultsState.cards[this.#resultsState.currentPage];
     return {
-      content: card ? alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range) : '',
+      content: card ? [alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range),
+        describeSearchGroup(currentSearch.make, currentSearch.model)].filter(Boolean).join(' · ') : '',
       embeds: [
         card || buildSearchResultsEmbed({
           location: this.#resultsState.location,
