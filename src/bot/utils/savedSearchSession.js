@@ -4,9 +4,6 @@ const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { YARDS } = require('../../config/yards');
 const { convertYardIdToLocation } = require('./locationUtils');
 const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
-const {
-  buildSearchResultsEmbed,
-} = require('./vehicleSearchResults');
 const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 
 const ALL_YARD_IDS_CANONICAL = Object.freeze(
@@ -180,7 +177,6 @@ class SavedSearchSession {
     const cards = buildMatchPages(vehicles, currentSearch.status);
     this.#resultsState = {
       searchId: currentSearch.id,
-      location: inferSearchLocation(currentSearch.yard_id),
       cards,
       website: inventoryWebsiteUrl({ yardId: currentSearch.yard_id, vehicles }, {
         make: currentSearch.make || 'ANY', model: currentSearch.model || 'ANY',
@@ -267,17 +263,12 @@ class SavedSearchSession {
       content: card ? [alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range),
         describeSearchGroup(currentSearch.make, currentSearch.model)].filter(Boolean).join(' · ') : '',
       embeds: [
-        card || buildSearchResultsEmbed({
-          location: this.#resultsState.location,
-          make: currentSearch.make || 'Any',
-          model: currentSearch.model || 'Any',
-          yearRange: currentSearch.year_range || 'Any',
-          status: currentSearch.status || 'ACTIVE',
-          vehicles: [],
-          currentPage: this.#resultsState.currentPage,
-          totalPages: this.#resultsState.totalPages,
-          suggestedModels: this.#resultsState.suggestedModels,
-        }),
+        card || buildSavedSearchEmbed(currentSearch, this.#currentIndex, this.#savedSearches.length)
+          .setAuthor({ name: 'No matches right now' })
+          .addFields({ name: 'Your alert is still saved.', value: this.#resultsState.suggestedModels?.length
+            ? `Suggested model names: ${this.#resultsState.suggestedModels.slice(0, 8).join(', ')}`
+            : 'You can return to your alert to manage it.' })
+          .setFooter({ text: '0 matches' }),
       ],
       components: [...buildSearchResultsComponents(
         this.#resultsState.currentPage,

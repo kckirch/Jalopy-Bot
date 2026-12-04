@@ -9,7 +9,8 @@ const colors = { BOISE: 0x3498db, CALDWELL: 0x1abc9c, GARDENCITY: 0xe67e22,
 function dailyLine(vehicle, sessionID) {
   const make = String(vehicle.vehicle_make);
   const label = make.length <= 3 ? make : make.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-  const lines = [`• \`${vehicle.vehicle_year}\` **${label}** *${vehicle.vehicle_model}* · \`Row ${vehicle.row_number}\``];
+  const row = String(vehicle.row_number ?? '').trim();
+  const lines = [`• \`${vehicle.vehicle_year}\` **${label}** *${vehicle.vehicle_model}*` + (row ? ` · \`Row ${row}\`` : '')];
   const dates = [];
   const latest = sessionID ? ['last_updated', 'Updated'] : ['last_seen', 'Last seen on yard website'];
   for (const [key, caption] of [['first_seen', 'First seen'], latest]) {

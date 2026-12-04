@@ -107,7 +107,7 @@ test('duplicate saved search does not call addSavedSearch', async () => {
   await withSearchCommandMocks(
     {
       queryVehicles: async () => [makeVehicleRow({ row_number: 2 })],
-      findExistingSearch: async () => ({ id: 42 }),
+      findExistingSearch: async () => ({ id: 42, frequency: 'paused' }),
       addSavedSearch: async () => {
         addCalls += 1;
       },
@@ -129,6 +129,8 @@ test('duplicate saved search does not call addSavedSearch', async () => {
   assert.equal(addCalls, 0);
   assert.equal(duplicateReply.components[0].components[0].custom_id, 'alerts:open-manager:42');
   assert.equal(duplicateReply.embeds[0].author.name, 'Already saved');
+  assert.match(duplicateReply.embeds[0].description, /DMs paused/);
+  assert.doesNotMatch(duplicateReply.embeds[0].description, /Daily DM/);
   assert.match(duplicateReply.embeds[0].footer.text, /Settings unchanged/);
 });
 
