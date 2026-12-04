@@ -6,6 +6,13 @@ const {
   buildVehicleEmbeds,
 } = require('../src/notifications/vehicleNotificationFormatter');
 
+test('row badges omit missing rows but preserve zero', () => {
+  for (const row of [null, undefined, ' ', 0]) {
+    const [card] = buildVehicleEmbeds([{vehicle_year: 2008, vehicle_make:'BMW', vehicle_model:'328I', row_number:row}], 'Matches');
+    assert.equal(card.data.description.includes('Row '), row === 0);
+  }
+});
+
 test('saved-search notification title preserves every criterion', () => {
   assert.equal(
     buildSavedSearchTitle({

@@ -50,7 +50,7 @@ async function handleSaveAction(interaction, session, dependencies) {
         color: exists ? 0x64748b : 0x1abc9c,
         author: { name: exists ? 'Already saved' : '✓ Alert saved' },
         title: alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256),
-        description: `${location}\n\nDaily DM · ${matches}`,
+        description: `${location}\n\n${String(exists?.frequency).trim().toLowerCase() === 'paused' ? 'DMs paused' : 'Daily DM'} · ${matches}`,
         ...(exists ? { footer: { text: 'Settings unchanged' } } : {}),
       }],
       components: [manageAlertsRow(searchId)],

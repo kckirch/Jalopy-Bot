@@ -160,20 +160,20 @@ test('result views infer canonical aggregate, single, and fallback locations', (
     .reverse()
     .join(',');
   const cases = [
-    [allYards, 'all'],
-    [treasureValleyYards, 'treasurevalleyyards'],
-    ['1020', 'boise'],
-    ['123456', 'unknownyard'],
+    [allYards, 'All yards'],
+    ['ALL', 'All yards'],
+    [treasureValleyYards, 'Treasure Valley Yards'],
+    ['1020', 'Boise'],
+    ['123456', 'Unknown yard'],
   ];
 
   for (const [yardId, expectedLocation] of cases) {
     const session = new SavedSearchSession([
-      createSavedSearch({ yard_id: yardId }),
+      createSavedSearch({ yard_id: yardId, yard_name: '' }),
     ]);
     session.activateResults(0, [], ['CAMRY']);
-    assert.match(
-      getEmbedData(session.buildResultsViewPayload()).description,
-      new RegExp(`Location: ${expectedLocation} `, 'i')
-    );
+    const card = getEmbedData(session.buildResultsViewPayload());
+    assert.equal(card.description.split('\n')[0], expectedLocation);
+    assert.match(card.fields[0].value, /CAMRY/);
   }
 });

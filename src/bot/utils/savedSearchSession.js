@@ -4,9 +4,6 @@ const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { YARDS } = require('../../config/yards');
 const { convertYardIdToLocation } = require('./locationUtils');
 const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
-const {
-  buildSearchResultsEmbed,
-} = require('./vehicleSearchResults');
 const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 
 const ALL_YARD_IDS_CANONICAL = Object.freeze(
@@ -44,6 +41,7 @@ function areSameYardIdSets(left, right) {
 }
 
 function inferSearchLocation(yardId) {
+  if (String(yardId).trim().toUpperCase() === 'ALL') return 'all';
   const normalizedIds = normalizeYardIds(yardId);
   if (areSameYardIdSets(normalizedIds, ALL_YARD_IDS_CANONICAL)) {
     return 'all';
@@ -124,7 +122,7 @@ function buildSavedSearchEmbed(search, currentIndex, totalCount) {
   const paused = normalizeFrequency(search.frequency) === 'paused';
   const location = search.yard_id ? inferSearchLocation(search.yard_id) : '';
   const yard = location === 'all' ? 'All yards' : location === 'treasurevalleyyards'
-    ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name;
+    ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name || 'Unknown yard';
   const groupNote = describeSearchGroup(search.make, search.model);
   const embed = new EmbedBuilder()
     .setColor(paused ? 0x64748b : 0x1abc9c)
@@ -180,7 +178,6 @@ class SavedSearchSession {
     const cards = buildMatchPages(vehicles, currentSearch.status);
     this.#resultsState = {
       searchId: currentSearch.id,
-      location: inferSearchLocation(currentSearch.yard_id),
       cards,
       website: inventoryWebsiteUrl({ yardId: currentSearch.yard_id, vehicles }, {
         make: currentSearch.make || 'ANY', model: currentSearch.model || 'ANY',
@@ -267,17 +264,12 @@ class SavedSearchSession {
       content: card ? [alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range),
         describeSearchGroup(currentSearch.make, currentSearch.model)].filter(Boolean).join(' · ') : '',
       embeds: [
-        card || buildSearchResultsEmbed({
-          location: this.#resultsState.location,
-          make: currentSearch.make || 'Any',
-          model: currentSearch.model || 'Any',
-          yearRange: currentSearch.year_range || 'Any',
-          status: currentSearch.status || 'ACTIVE',
-          vehicles: [],
-          currentPage: this.#resultsState.currentPage,
-          totalPages: this.#resultsState.totalPages,
-          suggestedModels: this.#resultsState.suggestedModels,
-        }),
+        card || buildSavedSearchEmbed(currentSearch, this.#currentIndex, this.#savedSearches.length)
+          .setAuthor({ name: 'No matches right now' })
+          .addFields({ name: 'Your alert is still saved.', value: this.#resultsState.suggestedModels?.length
+            ? `Suggested model names: ${this.#resultsState.suggestedModels.slice(0, 8).join(', ')}`
+            : 'You can return to your alert to manage it.' })
+          .setFooter({ text: '0 matches' }),
       ],
       components: [...buildSearchResultsComponents(
         this.#resultsState.currentPage,

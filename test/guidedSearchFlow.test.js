@@ -125,7 +125,10 @@ test('generation selection changes the displayed year range and survives save an
   assert.match(session.buildResultsViewPayload().content, /Approximate generation.*not verified/);
   session.activateResults(0, [], []);
   const empty = session.buildResultsViewPayload().embeds[0].data.description;
-  assert.match(empty, /recognized/);
+  assert.match(empty, /Approximate generation/);
+  const emptyCard = session.buildResultsViewPayload().embeds[0].data;
+  assert.equal(emptyCard.author.name, 'No matches right now');
+  assert.equal(emptyCard.fields[0].name, 'Your alert is still saved.');
   assert(!empty.includes('Edit Search'));
   const invalidClear = await click(search, 'any-year');
   assert.match(invalidClear.replies[0].content, /generation has a year window/);
