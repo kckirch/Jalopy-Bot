@@ -150,7 +150,7 @@ test('choosing a typo suggestion reruns the search and saves exactly the selecte
   const select = component(menu.data.custom_id, { values: [model] });
   await interaction.message.collector.emitCollect(select);
   assert.deepEqual(select.responseMethods, ['deferUpdate', 'editReply']);
-  assert.equal(select.updates[0].embeds[0].data.fields.length, 2);
+  assert.equal(select.updates[0].embeds[0].data.description.split('• ').length - 1, 2);
   assert(!select.updates[0].components.some((row) => row.components[0].data.custom_id === 'search:model'));
   assert(select.updates[0].components.some((row) => row.components[0].data.custom_id === 'search:group'));
   await interaction.message.collector.emitCollect(component('search:save'));
@@ -185,14 +185,17 @@ test('zero-result search saves, appears through All and grouped-yard managers, a
   await handleSearchCommand(equivalent);
   const secondSave = component(getButtonByLabel(equivalent.replies[0], 'Save Alert').data.custom_id);
   await equivalent.message.collector.emitCollect(secondSave);
-  assert.match(secondSave.replies[0].content, /already saved/);
+  assert.match(secondSave.replies[0].embeds[0].author.name, /already saved/i);
+  for (const confirmation of [save, secondSave]) {
+    assert.equal(confirmation.replies[0].components[0].components[0].custom_id, `alerts:open-manager:${allRows[0].id}`);
+  }
   assert.equal((await searches.getSavedSearches('flow-user')).length, 1);
 });
 
 test('legacy grouped-yard ordering and make aliases deduplicate without altering stored rows', async () => {
   const id = await searches.addSavedSearch('flow-user', 'Fixture', '1021, 1020', 'Original name', 'VW', 'GOLF', 'ANY', 'ACTIVE', 'keep');
   const before = await searches.getSavedSearches('flow-user');
-  assert.equal(await searches.checkExistingSearch('flow-user', [1020, 1021], 'VOLKSWAGEN', 'golf', 'Any', 'ACTIVE'), true);
+  assert.equal((await searches.findExistingSearch('flow-user', [1020, 1021], 'VOLKSWAGEN', 'golf', 'Any', 'ACTIVE')).id, id);
   assert.deepEqual((await searches.getSavedSearches('flow-user', convertLocationToYardId('TreasureValleyYards'))).map((row) => row.id), [id]);
   assert.deepEqual(await searches.getSavedSearches('flow-user'), before);
   assert.deepEqual(await searches.getSavedSearches('different-user', 'ALL'), []);
@@ -263,7 +266,7 @@ test('slow pause acknowledges first and repeated clicks cannot mutate a second a
   await first;
   assert.equal(writes, 1);
   assert.deepEqual(action.responseMethods, ['deferUpdate', 'editReply']);
-  assert.deepEqual(manager.editReplyCalls.at(-1).components, []);
+  assert.equal(manager.editReplyCalls.at(-1).components[0].components[0].label, 'Reopen');
   assert.match(manager.editReplyCalls.at(-1).content, /expired/);
 });
 
@@ -295,7 +298,7 @@ test('a slow search update cannot resurrect expired controls and repeated clicks
   await first;
   assert.equal(queriesRun, 2);
   assert.equal(action.updates.length, 1);
-  assert.deepEqual(interaction.replies.at(-1).components, []);
+  assert.equal(interaction.replies.at(-1).components[0].components[0].label, 'Reopen');
   assert.match(interaction.replies.at(-1).content, /expired/);
   assert.deepEqual(interaction.message.edits, []);
 });

@@ -15,7 +15,7 @@ test('saved-search notification title preserves every criterion', () => {
       yard_name: 'BOISE',
       status: 'ACTIVE',
     }),
-    'Daily Search Results for TOYOTA CAMRY (2000-2005) at BOISE with ACTIVE status'
+    'TOYOTA CAMRY · 2000-2005 · BOISE · Available vehicles'
   );
 });
 
@@ -25,21 +25,24 @@ test('vehicle embeds format dates and include notes only when present', () => {
       {
         yard_name: 'BOISE',
         row_number: 7,
+        vehicle_status: 'INACTIVE',
         vehicle_make: 'TOYOTA',
         vehicle_model: 'CAMRY',
         vehicle_year: 2005,
         first_seen: '2026-08-01T12:00:00.000Z',
-        last_updated: '2026-08-02T12:00:00.000Z',
+        last_seen: '2026-08-02 12:00:00',
+        last_updated: '2026-08-03 12:00:00',
         notes: 'Needs tires',
       },
       {
         yard_name: 'CALDWELL',
         row_number: 8,
+        vehicle_status: 'ACTIVE',
         vehicle_make: 'HONDA',
         vehicle_model: 'ACCORD',
         vehicle_year: 2006,
         first_seen: '2026-08-01T12:00:00.000Z',
-        last_updated: '2026-08-02T12:00:00.000Z',
+        last_seen: '2026-08-03T19:00:00.000Z',
         notes: '',
       },
     ],
@@ -47,14 +50,36 @@ test('vehicle embeds format dates and include notes only when present', () => {
   );
   const embed = embeds[0].toJSON();
 
-  assert.equal(embed.title, 'Inventory update');
-  assert.equal(embed.description, 'Results found: 2');
-  assert.match(embed.fields[0].value, /First Seen: August 1, 2026/);
-  assert.match(embed.fields[0].value, /Notes: Needs tires/);
-  assert.equal(embed.fields[1].value.includes('Notes:'), false);
+  assert.equal(embed.title, 'Boise');
+  assert.equal(embed.footer.text, 'Inventory update · 1/2');
+  assert.equal(embeds[1].data.title, 'Caldwell');
+  assert.ok(embed.description.includes('*First seen <t:1785585600:d> (<t:1785585600:R>)*\n*Last seen on yard website <t:1785672000:R>*'));
+  assert.ok(embeds[1].data.description.includes('*First seen <t:1785585600:d> (<t:1785585600:R>)*'));
+  assert.doesNotMatch(embeds[1].data.description, /Last seen/);
+  assert.match(embed.description, /Notes: Needs tires/);
+  assert.equal(embeds[1].data.description.includes('Notes:'), false);
+});
+
+test('alert cards leave one blank line between vehicles of the same make', () => {
+  const vehicle = { yard_name: 'BOISE', vehicle_make: 'TOYOTA', vehicle_model: 'CAMRY', vehicle_year: 2010 };
+  const [card] = buildVehicleEmbeds([1, 2].map(row_number => ({...vehicle, row_number})), 'Available vehicles');
+  assert.match(card.data.description, /Row 1`\n\n• /);
+});
+
+test('one active alert puts new arrivals first without duplicating them or showing empty sections', () => {
+  const old = { yard_name: 'BOISE', vehicle_status: 'ACTIVE', vehicle_year: 2010 };
+  const fresh = { yard_name: 'CALDWELL', vehicle_status: 'NEW', vehicle_year: 2012 };
+  const cards = buildVehicleEmbeds([old, fresh], 'Camry', 'ACTIVE');
+  assert.deepEqual(cards.map(c => [c.data.author.name, c.data.title]), [['New arrivals', 'Caldwell'], ['Still available', 'Boise']]);
+  assert.match(cards[0].data.description, /2012/);
+  assert.doesNotMatch(cards[1].data.description, /2012/);
+  assert.deepEqual(buildVehicleEmbeds([old], 'Camry', 'ACTIVE').map(c => c.data.author.name), ['Still available']);
 });
 
 test('vehicle formatting returns no embeds for an empty result set', () => {
+  const [fresh] = buildVehicleEmbeds([{vehicle_status: 'NEW', first_seen: '2026-08-01', last_seen: '2026-08-02'}], 'New arrivals');
+  assert.match(fresh.data.description, /First seen <t:\d+:d>/);
+  assert.doesNotMatch(fresh.data.description, /Last seen|:R>/);
   assert.deepEqual(buildVehicleEmbeds([], 'No results'), []);
 });
 

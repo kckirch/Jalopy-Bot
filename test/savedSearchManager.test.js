@@ -110,7 +110,7 @@ test('saved-search operations do not log private record fields', async () => {
       'ACTIVE',
       privateValues[3]
     );
-    await savedSearchManager.checkExistingSearch(
+    await savedSearchManager.findExistingSearch(
       privateValues[0],
       '1020',
       'PRIVATE-MAKE',
@@ -164,7 +164,7 @@ test('addSavedSearch rejects on database insert failure', async () => {
   }
 });
 
-test('checkExistingSearch returns true for exact match and false for mismatch', async () => {
+test('findExistingSearch returns the matching alert or undefined', async () => {
   await run(
     db,
     `INSERT INTO saved_searches
@@ -173,7 +173,7 @@ test('checkExistingSearch returns true for exact match and false for mismatch', 
     ['user-2', 'user#0002', '1022', 'NAMPA', 'HONDA', 'CIVIC', '2008', 'ACTIVE', '']
   );
 
-  const exists = await savedSearchManager.checkExistingSearch(
+  const exists = await savedSearchManager.findExistingSearch(
     'user-2',
     '1022',
     'HONDA',
@@ -181,7 +181,7 @@ test('checkExistingSearch returns true for exact match and false for mismatch', 
     '2008',
     'ACTIVE'
   );
-  const notExists = await savedSearchManager.checkExistingSearch(
+  const notExists = await savedSearchManager.findExistingSearch(
     'user-2',
     '1022',
     'HONDA',
@@ -190,8 +190,8 @@ test('checkExistingSearch returns true for exact match and false for mismatch', 
     'ACTIVE'
   );
 
-  assert.equal(exists, true);
-  assert.equal(notExists, false);
+  assert.equal(exists.model, "CIVIC");
+  assert.equal(notExists, undefined);
 });
 
 test('getSavedSearches supports yard filter and deleteSavedSearch removes row', async () => {
@@ -253,7 +253,7 @@ test('setSavedSearchFrequency persists the selected frequency', async () => {
   assert.equal(rows[0].frequency, 'paused');
 });
 
-test('checkExistingSearch rejects and redacts database lookup failures', async () => {
+test('findExistingSearch rejects and redacts database lookup failures', async () => {
   const privateErrorDetails = 'private-user /home/kc/private-lookup';
   const originalAll = db.all.bind(db);
   db.all = function allWithFailure(_sql, _params, callback) {
@@ -264,7 +264,7 @@ test('checkExistingSearch rejects and redacts database lookup failures', async (
   try {
     const consoleCalls = await captureConsole(async () => {
       await assert.rejects(
-        savedSearchManager.checkExistingSearch(
+        savedSearchManager.findExistingSearch(
           'user-fail',
           '1020',
           'TOYOTA',

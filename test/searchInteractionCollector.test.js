@@ -124,6 +124,7 @@ test('createSearchState queries normalized criteria and loads model suggestions'
     yardId: 1020,
     vehicles: [],
     suggestedModels: ['CAMRY SOLARA'],
+    cards: [],
     knownModel: false,
     groups: getSearchGroups('TOYOTA', 'CAMRY'),
     currentPage: 0,
@@ -255,8 +256,8 @@ test('real Discord collector expiry disables controls and rejects later clicks',
   const [[, reason]] = await Promise.all([ended, delay(10)]);
 
   assert.equal(reason, 'time');
-  assert.deepEqual(message.edits[0].components, []);
-  assert.match(message.edits[0].content, /expired.*\/search/);
+  assert.equal(message.edits[0].components[0].components[0].label, 'Reopen');
+  assert.match(message.edits[0].content, /expired.*Reopen/);
   assert.equal(client.listenerCount(Events.InteractionCreate), 0);
   const click = makeRealInteraction('message-1');
   client.emit(Events.InteractionCreate, click);
@@ -297,7 +298,7 @@ test('collector clears components on end and redacts cleanup failures', async ()
   const message = makeMessage();
   const collector = attachTestCollector(message, initialSearchState);
   await collector.emitEnd();
-  assert.deepEqual(message.edits[0].components, []);
+  assert.equal(message.edits[0].components[0].components[0].label, 'Reopen');
   assert.match(message.edits[0].content, /expired/);
 
   const privateErrorDetails = 'private Discord message 123456';

@@ -4,11 +4,11 @@ const {
   ButtonStyle,
   StringSelectMenuBuilder,
   EmbedBuilder,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
 } = require('discord.js');
 const { buildSearchResultsEmbed } = require('./vehicleSearchResults');
+const { alertLabel } = require('../../utils/alertLabel');
+const { inventoryWebsiteUrl } = require('./inventoryWebsite');
+const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
 const { SEARCH_LOCATION_CHOICES } = require('../locationChoices');
 const { getSearchGroup } = require('../../database/vehicleSearchGroups');
 const { normalizeModelForLooseComparison } = require('../../database/vehicleSearchNormalization');
@@ -18,6 +18,8 @@ function buildSearchPage(searchState, criteria) {
     return new EmbedBuilder().setColor(0x0099ff).setTitle('Let’s fix this search')
       .setDescription(searchState.validationError.message);
   }
+  const card = searchState.cards?.[searchState.currentPage];
+  if (card) return card;
   const embed = buildSearchResultsEmbed({
     location: searchState.location,
     make: criteria.make,
@@ -31,7 +33,12 @@ function buildSearchPage(searchState, criteria) {
     knownModel: searchState.knownModel,
   });
   if (searchState.vehicles.length === 0) {
-    embed.setDescription(`${embed.data.description}\n\nUse the controls below to adjust these filters, or Save Alert to watch for matches.`);
+    const hint = searchState.knownModel
+      ? `${criteria.model === 'ANY' ? '' : 'Model recognized. '}No vehicles match these filters right now. Save Alert to watch for matches, or broaden your search.`
+      : searchState.suggestedModels?.length ? 'Did you mean another model? Choose a suggestion below, or edit your search.'
+        : 'No vehicles match these filters right now. Check the spelling or try another location.';
+    embed.setTitle(alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256))
+      .setDescription([hint, describeSearchGroup(criteria.make, criteria.model)].filter(Boolean).join('\n\n'));
   }
   if (searchState.groups?.some((group) => group.aliases?.includes(normalizeModelForLooseComparison(criteria.model)))) {
     embed.setDescription(`${embed.data.description}\n\nChoose the generation preset below to apply its model/year filters. The chassis itself is not verified.`);
@@ -80,6 +87,9 @@ function buildSearchComponents(searchState, criteria) {
       .setStyle(ButtonStyle.Secondary)
   );
   savedSearchActionsRow.addComponents(editButton);
+  const website = inventoryWebsiteUrl(searchState, criteria);
+  if (website) savedSearchActionsRow.addComponents(new ButtonBuilder()
+    .setLabel('View on website').setStyle(ButtonStyle.Link).setURL(website));
   if (searchState.vehicles.length === 0 && criteria.yearRange !== 'ANY' && !getSearchGroup(criteria.make, criteria.model)?.years) {
     savedSearchActionsRow.addComponents(new ButtonBuilder().setCustomId('search:any-year')
       .setLabel('Try Any Year').setStyle(ButtonStyle.Secondary));
@@ -124,27 +134,16 @@ function buildSearchComponents(searchState, criteria) {
 
 function buildSearchViewPayload(searchState, criteria) {
   return {
-    content: '',
+    content: searchState.validationError ? '' : [
+      alertLabel(criteria.make, criteria.model, criteria.yearRange),
+      SEARCH_LOCATION_CHOICES.find(c => c.value === searchState.location)?.name || searchState.location,
+      { NEW: 'New arrivals', ACTIVE: 'All available', INACTIVE: 'Inactive vehicles' }[criteria.status],
+      searchState.vehicles.length ? describeSearchGroup(criteria.make, criteria.model) : '',
+    ].filter(Boolean).join(' · '),
     embeds: [buildSearchPage(searchState, criteria)],
     components: buildSearchComponents(searchState, criteria),
     allowedMentions: { parse: [] },
   };
 }
 
-function buildSearchEditModal(criteria, customId) {
-  const modal = new ModalBuilder().setCustomId(customId).setTitle('Edit Search');
-  for (const [id, label, value] of [
-    ['make', 'Make (blank = any)', criteria.make],
-    ['model', 'Model or saved group (blank = any)', criteria.model],
-    ['year', 'Years (e.g. 2006-2011; blank = any)', criteria.yearRange],
-    ['status', 'Status: ACTIVE, NEW, or INACTIVE', criteria.status],
-  ]) {
-    modal.addComponents(new ActionRowBuilder().addComponents(
-      new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short)
-        .setRequired(false).setMaxLength(100).setValue(value.slice(0, 100))
-    ));
-  }
-  return modal;
-}
-
-module.exports = { buildSearchViewPayload, buildSearchEditModal };
+module.exports = { buildSearchViewPayload };

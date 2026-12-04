@@ -1,4 +1,5 @@
 const { summarizeError } = require('../utils/errorSummary');
+const { manageAlertsRow } = require('../bot/utils/manageAlertsButton');
 
 const MAX_EMBEDS_PER_MESSAGE = 10;
 const MAX_EMBED_PAYLOAD_SIZE = 6000;
@@ -13,16 +14,17 @@ function isClientReady(client) {
   }
 }
 
-async function sendEmbedChunk(target, embeds) {
+async function sendEmbedChunk(target, embeds, headline, controls) {
   try {
-    await target.send({ embeds });
+    await target.send({ embeds, ...(headline && { content: headline, allowedMentions: { parse: [] } }),
+      ...(controls && { components: [controls] }) });
   } catch (error) {
     console.error('Failed to send notification:', summarizeError(error));
     throw error;
   }
 }
 
-async function sendEmbedChunks(target, embeds) {
+async function sendEmbedChunks(target, embeds, headline, controls) {
   let currentPayloadSize = 0;
   let chunk = [];
   let messagesSent = 0;
@@ -34,7 +36,7 @@ async function sendEmbedChunks(target, embeds) {
       currentPayloadSize + embedSize > MAX_EMBED_PAYLOAD_SIZE;
 
     if (chunk.length > 0 && chunkIsFull) {
-      await sendEmbedChunk(target, chunk);
+      await sendEmbedChunk(target, chunk, messagesSent === 0 && headline);
       messagesSent += 1;
       chunk = [];
       currentPayloadSize = 0;
@@ -45,19 +47,25 @@ async function sendEmbedChunks(target, embeds) {
   }
 
   if (chunk.length > 0) {
-    await sendEmbedChunk(target, chunk);
+    await sendEmbedChunk(target, chunk, messagesSent === 0 && headline, controls);
     messagesSent += 1;
   }
 
   return messagesSent;
 }
 
-async function sendUserNotification(client, userId, embeds) {
+function websiteButton(url) {
+  return { type: 2, style: 5, label: 'View on website', url };
+}
+
+async function sendUserNotification(client, userId, embeds, headline, searchId, websiteUrl) {
   isClientReady(client);
 
   try {
     const user = await client.users.fetch(userId);
-    const messagesSent = await sendEmbedChunks(user, embeds);
+    const controls = manageAlertsRow(searchId);
+    if (websiteUrl) controls.components.push(websiteButton(websiteUrl));
+    const messagesSent = await sendEmbedChunks(user, embeds, headline, controls);
     return { embedsSent: embeds.length, messagesSent, skippedEmbeds: 0 };
   } catch (error) {
     console.error(
@@ -131,7 +139,9 @@ async function sendChannelNotification(client, channelId, embeds, options = {}) 
     embeds,
     options.dedupeFooterPrefix
   );
-  const messagesSent = await sendEmbedChunks(channel, pending.embeds);
+  const controls = options.websiteUrl && pending.embeds.includes(embeds.at(-1))
+    ? { type: 1, components: [websiteButton(options.websiteUrl)] } : undefined;
+  const messagesSent = await sendEmbedChunks(channel, pending.embeds, undefined, controls);
 
   return {
     embedsSent: pending.embeds.length,

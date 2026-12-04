@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { getSearchGroups, getSearchGroup, describeSearchGroup } = require('../src/database/vehicleSearchGroups');
 const { normalizeModelForLooseComparison: normalize, scoreModelSuggestion, getMakeSuggestions } = require('../src/database/vehicleSearchNormalization');
-const { buildSearchViewPayload, buildSearchEditModal } = require('../src/bot/utils/searchInteractionView');
+const { buildSearchViewPayload } = require('../src/bot/utils/searchInteractionView');
+const { inventorySearchForm } = require('../src/bot/utils/inventorySearchForm');
 const { normalizeSearchCriteria, validateSearchCriteria } = require('../src/bot/utils/searchCriteria');
 
 test('explicit family rules match the website families across all 21 supported makes', () => {
@@ -112,9 +113,9 @@ test('all guided responses and edit dialogs respect Discord component and text l
         if (control.options) assert(control.options.length <= 25);
       }
     }
-    const modal = buildSearchEditModal(criteria, 'search:edit:fixture').toJSON();
-    assert.equal(modal.components.length, 4);
-    assert.equal(modal.components[0].components[0].value, make);
+    const modal = inventorySearchForm('search:edit:fixture', criteria, 'boise').toJSON();
+    assert.equal(modal.components.length, 5);
+    assert.equal(modal.components[0].component.value, make === 'ANY' ? undefined : make);
     assert(payload.embeds[0].toJSON().title.length <= 256);
   }
 });

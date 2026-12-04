@@ -90,11 +90,15 @@ async function handleRefineAction(interaction, action, session, dependencies) {
   } else if (action === 'all-locations') {
     location = 'all';
   } else if (action === 'edit-submit') {
+    location = interaction.fields.getStringSelectValues('location')[0];
+    if (!SEARCH_LOCATION_CHOICES.some(choice => choice.value === location)) {
+      return interaction.reply({ content: 'Choose a valid yard and try again.', ephemeral: true });
+    }
     criteria = normalizeSearchCriteria({
       make: interaction.fields.getTextInputValue('make').trim(),
       model: interaction.fields.getTextInputValue('model').trim(),
-      yearRange: interaction.fields.getTextInputValue('year').trim(),
-      status: interaction.fields.getTextInputValue('status').trim(),
+      yearRange: interaction.fields.getTextInputValue('year').trim().replace(/[–—]/g, '-'),
+      status: interaction.fields.getStringSelectValues('status')[0],
     });
   }
   await replaceSearch(interaction, session, criteria, location, dependencies);

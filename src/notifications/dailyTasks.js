@@ -3,6 +3,8 @@ const { getAllSavedSearches } = require('../database/savedSearchManager');
 const { queryVehicles } = require('../database/vehicleQueryManager');
 const { getSessionID } = require('../utils/sessionId');
 const { summarizeError } = require('../utils/errorSummary');
+const { alertLabel } = require('../utils/alertLabel');
+const { inventoryWebsiteUrl } = require('../bot/utils/inventoryWebsite');
 const {
   sendChannelNotification,
   sendUserNotification,
@@ -42,8 +44,14 @@ async function processSavedSearch(search, summary) {
     search.status || 'ACTIVE'
   );
   if (results.length > 0) {
-    const embeds = buildVehicleEmbeds(results, buildSavedSearchTitle(search));
-    await sendUserNotification(client, search.user_id, embeds);
+    const embeds = buildVehicleEmbeds(results, buildSavedSearchTitle(search), search.status || 'ACTIVE');
+    const label = alertLabel(search.make, search.model, search.year_range);
+    const kind = search.status === 'NEW' ? 'New arrival' : 'Alert match';
+    const websiteUrl = inventoryWebsiteUrl({ yardId: search.yard_id, vehicles: results }, {
+      make: search.make || 'ANY', model: search.model || 'ANY',
+      yearRange: search.year_range || 'ANY', status: search.status || 'ACTIVE',
+    });
+    await sendUserNotification(client, search.user_id, embeds, `${kind}: ${label}`, search.id, websiteUrl);
     summary.savedSearchNotificationsSent += 1;
   }
 }
@@ -77,6 +85,7 @@ async function notifyNewVehicles({ sessionID = getSessionID() } = {}) {
   const embeds = buildDailyVehicleEmbeds(newVehicles, sessionID);
   const delivery = await sendChannelNotification(client, channelId, embeds, {
     dedupeFooterPrefix: getDailyNotificationFooterPrefix(sessionID),
+    websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW',
   });
 
   return {

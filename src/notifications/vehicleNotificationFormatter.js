@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const { EmbedBuilder } = require('discord.js');
 
-const MAX_EMBED_FIELDS = 25;
+const { alertLabel } = require('../utils/alertLabel');
 const { YARDS } = require('../config/yards');
 const colors = { BOISE: 0x3498db, CALDWELL: 0x1abc9c, GARDENCITY: 0xe67e22,
   NAMPA: 0x9b59b6, TRUSTYPICKAPART: 0xf1c40f, TWINFALLS: 0x5865f2 };
@@ -10,10 +10,22 @@ function dailyLine(vehicle, sessionID) {
   const make = String(vehicle.vehicle_make);
   const label = make.length <= 3 ? make : make.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const lines = [`• \`${vehicle.vehicle_year}\` **${label}** *${vehicle.vehicle_model}* · \`Row ${vehicle.row_number}\``];
-  for (const [key, caption] of [['first_seen', 'First seen'], ['last_updated', 'Updated']]) {
+  const dates = [];
+  const latest = sessionID ? ['last_updated', 'Updated'] : ['last_seen', 'Last seen on yard website'];
+  for (const [key, caption] of [['first_seen', 'First seen'], latest]) {
     const day = String(vehicle[key] || '').slice(0, 10);
-    if (day && day.replaceAll('-', '') !== sessionID) lines.push(`${caption}: ${day}`);
+    if (!day) continue;
+    if (sessionID) {
+      if (day.replaceAll('-', '') !== sessionID) lines.push(`${caption}: ${day}`);
+    } else if (key === 'first_seen' || vehicle.vehicle_status === 'INACTIVE') {
+      const utc = String(vehicle[key]).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z');
+      const seconds = Math.floor(Date.parse(utc) / 1000);
+      if (Number.isFinite(seconds)) dates.push(key === 'first_seen'
+        ? `First seen <t:${seconds}:d>` + (vehicle.vehicle_status === 'NEW' ? '' : ` (<t:${seconds}:R>)`)
+        : `${caption} <t:${seconds}:R>`);
+    }
   }
+  for (const date of dates) lines.push(`*${date}*`);
   if (vehicle.notes) lines.push(`Notes: ${vehicle.notes}`);
   return lines.join('\n');
 }
@@ -24,7 +36,7 @@ function yardCards(vehicles, sessionID) {
   for (const vehicle of vehicles) {
     const yard = vehicle.yard_name || 'Unknown yard';
     const line = dailyLine(vehicle, sessionID);
-    const gap = previousMake === vehicle.vehicle_make ? '\n' : '\n\n';
+    const gap = sessionID && previousMake === vehicle.vehicle_make ? '\n' : '\n\n';
     if (yard !== previousYard || count === 25 || card.data.description.length + gap.length + line.length > 4096) {
       const title = YARDS.find(y => y.databaseName === yard)?.displayName || yard;
       card = new EmbedBuilder().setTitle(title).setColor(colors[yard] || 0x0099ff).setDescription(line);
@@ -41,53 +53,24 @@ function yardCards(vehicles, sessionID) {
 }
 
 function buildSavedSearchTitle(search) {
-  return `Daily Search Results for ${search.make} ${search.model} (${search.year_range}) at ${search.yard_name} with ${search.status} status`;
+  return `${alertLabel(search.make, search.model, search.year_range)} · ${search.yard_name} · ${{ ACTIVE: "Available vehicles", NEW: "New arrivals", INACTIVE: "Inactive vehicles" }[search.status || "ACTIVE"] || search.status}`;
 }
 
-function formatVehicleDate(value) {
-  return new Date(value).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
+function buildVehicleEmbeds(vehicles, title, status) {
+  const sorted = [...vehicles].sort((a, b) =>
+    getDailyVehicleSortKey(a).localeCompare(getDailyVehicleSortKey(b))
+  );
+  const cards = status === 'ACTIVE'
+    ? ['New arrivals', 'Still available'].flatMap((name, index) =>
+      yardCards(sorted.filter(v => (v.vehicle_status === 'NEW') === (index === 0)))
+        .map(card => card.setAuthor({ name })))
+    : yardCards(sorted);
+  return cards.map((card, i) => card.setFooter({ text: `${title} · ${i + 1}/${cards.length}` }));
 }
 
-function buildVehicleField(vehicle) {
-  const firstSeenFormatted = formatVehicleDate(vehicle.first_seen);
-  const lastUpdatedFormatted = formatVehicleDate(vehicle.last_updated);
-  let value =
-    `Yard: ${vehicle.yard_name}, Row: ${vehicle.row_number}\n` +
-    `First Seen: ${firstSeenFormatted}\n` +
-    `Last Updated: ${lastUpdatedFormatted}`;
-
-  if (vehicle.notes) {
-    value += `\nNotes: ${vehicle.notes}`;
-  }
-
-  return {
-    name: `${vehicle.vehicle_make} ${vehicle.vehicle_model} (${vehicle.vehicle_year})`,
-    value,
-    inline: false,
-  };
-}
-
-function buildVehicleEmbeds(vehicles, title) {
-  const embeds = [];
-
-  for (let index = 0; index < vehicles.length; index += MAX_EMBED_FIELDS) {
-    const embed = new EmbedBuilder()
-      .setTitle(title)
-      .setDescription(`Results found: ${vehicles.length}`)
-      .setColor(0x0099ff)
-      .setTimestamp();
-
-    vehicles
-      .slice(index, index + MAX_EMBED_FIELDS)
-      .forEach((vehicle) => embed.addFields(buildVehicleField(vehicle)));
-    embeds.push(embed);
-  }
-
-  return embeds;
+function buildMatchPages(vehicles, status) {
+  const cards = buildVehicleEmbeds(vehicles, '', status || 'ACTIVE');
+  return cards.map((card, i) => card.setFooter({ text: `Page ${i + 1} of ${cards.length}` }));
 }
 
 function getDailyNotificationFooterPrefix(sessionID) {
@@ -146,6 +129,7 @@ function buildDailyVehicleEmbeds(vehicles, sessionID) {
 }
 
 module.exports = {
+  buildMatchPages,
   buildDailyVehicleEmbeds,
   buildSavedSearchTitle,
   buildVehicleEmbeds,

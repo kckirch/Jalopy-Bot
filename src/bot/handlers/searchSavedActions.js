@@ -1,9 +1,11 @@
+const { alertLabel } = require('../../utils/alertLabel');
+const { manageAlertsRow } = require('../utils/manageAlertsButton');
 const { summarizeError } = require('../../utils/errorSummary');
 const { convertYardIdToLocation } = require('../utils/locationUtils');
 const {
   canonicalizeYardIdForSavedSearch,
 } = require('../../database/savedSearchCriteria');
-const { describeAlertDelivery } = require('../utils/savedSearchSession');
+const { SEARCH_LOCATION_CHOICES } = require('../locationChoices');
 const { handleSavedSearchCommand } = require('../commands/savedSearchCommand');
 const { startSavedSearchSession } = require('./savedSearchSessionHandler');
 
@@ -18,7 +20,7 @@ async function handleSaveAction(interaction, session, dependencies) {
     const cleanedYardName = convertYardIdToLocation(cleanedYardId)
       .replace(/\s{2,}/g, ' ')
       .trim();
-    const exists = await dependencies.checkExistingSearch(
+    const exists = await dependencies.findExistingSearch(
       interaction.user.id,
       cleanedYardId,
       criteria.make,
@@ -27,8 +29,7 @@ async function handleSaveAction(interaction, session, dependencies) {
       criteria.status
     );
 
-    if (!exists) {
-      await dependencies.addSavedSearch(
+    const searchId = exists?.id ?? await dependencies.addSavedSearch(
         interaction.user.id,
         interaction.user.tag,
         cleanedYardId,
@@ -39,12 +40,20 @@ async function handleSaveAction(interaction, session, dependencies) {
         criteria.status,
         ''
       );
-    }
 
+    const location = searchState.yardId === 'ALL' ? 'All yards'
+      : SEARCH_LOCATION_CHOICES.find(choice => choice.value === searchState.location)?.name || cleanedYardName;
+    const matches = { NEW: 'Vehicles marked new', INACTIVE: 'Inactive vehicles' }[criteria.status]
+      || 'All available matches, including new arrivals';
     await interaction.editReply({
-      content: exists
-        ? 'This alert is already saved. Its settings have not changed. Use Manage Alerts or `/savedsearch` to check whether it is paused.'
-        : `Alert saved: ${criteria.make} ${criteria.model}, years ${criteria.yearRange}, at ${cleanedYardName}.\n${describeAlertDelivery(criteria.status)}\nUse Manage Alerts or \`/savedsearch\` to pause, remove, or test DMs.`,
+      embeds: [{
+        color: exists ? 0x64748b : 0x1abc9c,
+        author: { name: exists ? 'Already saved' : '✓ Alert saved' },
+        title: alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256),
+        description: `${location}\n\nDaily DM · ${matches}`,
+        ...(exists ? { footer: { text: 'Settings unchanged' } } : {}),
+      }],
+      components: [manageAlertsRow(searchId)],
       allowedMentions: { parse: [] },
     });
   } catch (error) {

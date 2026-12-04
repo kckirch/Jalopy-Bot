@@ -36,7 +36,7 @@ test('pause toggles alerts and persists the paused frequency', async () => {
 
   assert.deepEqual(frequencyUpdates, [[55, 'paused']]);
   assert.ok(getButtonByLabel(updatedPayload, 'Resume Alerts'));
-  assert.match(updatedPayload.embeds[0].data.description, /alerts:\s+paused/i);
+  assert.match(updatedPayload.embeds[0].data.author.name, /DMs paused/i);
 });
 
 test('delete removes the final saved search and clears the message', async () => {
@@ -85,7 +85,7 @@ test('collector end disables components on the ephemeral reply', async () => {
   await interaction.__collector.emitEnd([], 'time');
 
   assert.equal(interaction.editReplyCalls.length, 2);
-  assert.deepEqual(interaction.editReplyCalls[1].components, []);
+  assert.equal(interaction.editReplyCalls[1].components[0].components[0].label, 'Reopen');
 });
 
 test('collector action failures are redacted and receive a bounded reply', async () => {

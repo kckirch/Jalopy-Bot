@@ -107,15 +107,18 @@ function assertDailySavedSearchNotifications(scenario, consoleCalls) {
   assert.equal(channelSends[0].id, '111111111111111111');
 
   const dmEmbed = dmSends[0].payload.embeds[0].toJSON();
+  assert.equal(dmSends[0].payload.content, 'Alert match: TOYOTA CAMRY');
+  assert.equal(channelSends[0].payload.content, undefined);
+  assert.equal(dmSends[0].payload.components[0].components[1].url, 'https://www.jalopybot.com/inventory?yard=BOISE&make=TOYOTA&model=CAMRY');
+  assert.equal(channelSends[0].payload.components[0].components[0].url, 'https://www.jalopybot.com/inventory?status=NEW');
   const channelEmbed = channelSends[0].payload.embeds[0].toJSON();
   assert.equal(
-    dmEmbed.title,
-    'Daily Search Results for TOYOTA CAMRY (ANY) at BOISE with ACTIVE status'
+    dmEmbed.footer.text,
+    'TOYOTA CAMRY · BOISE · Available vehicles · 1/1'
   );
-  assert.equal(dmEmbed.description, 'Results found: 1');
-  assert.equal(dmEmbed.fields[0].name, 'TOYOTA CAMRY (2004)');
-  assert.match(dmEmbed.fields[0].value, /Yard: BOISE, Row: 77/);
-  assert.match(dmEmbed.fields[0].value, /Notes: Needs tires/);
+  assert.equal(dmEmbed.title, 'Boise');
+  assert.ok(dmEmbed.description.includes('• `2004` **Toyota** *CAMRY* · `Row 77`'));
+  assert.match(dmEmbed.description, /Notes: Needs tires/);
   assert.equal(channelEmbed.title, 'Boise');
   assert.ok(channelEmbed.description.includes('• `2005` **Toyota** *CAMRY*'));
 
@@ -146,7 +149,7 @@ test('daily notifications preserve explicit family and generation filters withou
     assert.deepEqual(scenario.queryCalls[index + 2], {
       yardId: '1020', make: 'BMW', model: search.model, yearRange: search.year_range, status: 'ACTIVE',
     });
-    assert.ok(scenario.dmSends[index + 1].payload.embeds[0].toJSON().title.includes(search.model));
+    assert.ok(scenario.dmSends[index + 1].payload.embeds[0].toJSON().footer.text.includes(search.model));
   }
   assert.deepEqual(scenario.queryCalls[0], { yardId: 'ALL', make: 'ANY', model: 'ANY', yearRange: 'ANY', status: 'NEW' });
   assert.equal(scenario.channelSends.length, 1);

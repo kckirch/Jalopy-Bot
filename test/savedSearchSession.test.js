@@ -77,12 +77,12 @@ test('saved-search navigation resolves and clamps indexes consistently', () => {
 
 test('results paging clamps at both ends and active view follows session mode', () => {
   const session = new SavedSearchSession([createSavedSearch()]);
-  const vehicles = Array.from({ length: 21 }, (_, index) =>
+  const vehicles = Array.from({ length: 26 }, (_, index) =>
     createVehicle(index)
   );
 
   assert.equal(session.moveResultsPage(1), false);
-  assert.match(getEmbedData(session.buildActiveViewPayload()).title, /Saved Search:/);
+  assert.match(getEmbedData(session.buildActiveViewPayload()).author.name, /Saved alert/);
 
   session.activateResults(0, vehicles, []);
   assert.equal(session.hasResults(), true);
@@ -109,7 +109,7 @@ test('results paging clamps at both ends and active view follows session mode', 
 
   session.showSaved(0);
   assert.equal(session.hasResults(), false);
-  assert.match(getEmbedData(session.buildActiveViewPayload()).title, /Saved Search:/);
+  assert.match(getEmbedData(session.buildActiveViewPayload()).author.name, /Saved alert/);
 });
 
 test('removing searches preserves unrelated results and clears matching results', () => {
@@ -145,8 +145,8 @@ test('frequency updates drive the next action and saved-search view', () => {
   );
   assert.equal(session.getNextFrequency(0), 'daily');
   assert.match(
-    getEmbedData(session.buildSavedViewPayload()).description,
-    /Alerts: Paused/
+    getEmbedData(session.buildSavedViewPayload()).author.name,
+    /DMs paused/
   );
   assert.ok(getButtonLabels(session.buildSavedViewPayload()).includes('Resume Alerts'));
 });

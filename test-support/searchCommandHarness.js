@@ -93,7 +93,7 @@ async function withSearchCommandMocks(mocks, runTest) {
     getModelSuggestionsForNoResults: mocks.getModelSuggestionsForNoResults || (async () => []),
     getSavedSearches: mocks.getSavedSearches || (async () => []),
     deleteSavedSearch: mocks.deleteSavedSearch || (async () => {}),
-    checkExistingSearch: mocks.checkExistingSearch || (async () => false),
+    findExistingSearch: mocks.findExistingSearch || (async () => undefined),
     addSavedSearch: mocks.addSavedSearch || (async () => {}),
   };
   await runTest({

@@ -81,6 +81,16 @@ test('commands dispatch after permission checks without fetching a guild member'
   assert.deepEqual(logger.messages, []);
 });
 
+test('the confirmation button opens the saved-alert manager for the clicking user', async () => {
+  const interaction = createInteraction({ isButton: () => true, customId: 'alerts:open-manager' });
+  const calls = [];
+  await createInteractionHandler({
+    ensureCommandAccess: async (_, name) => name === 'savedsearch',
+    commandHandlers: { savedsearch: async who => calls.push(who.user.id) },
+  })(interaction);
+  assert.deepEqual(calls, [interaction.user.id]);
+});
+
 test('denied commands do not reach their command handler', async () => {
   let commandCalls = 0;
   const handler = createInteractionHandler({
