@@ -39,7 +39,7 @@ test('search command redacts save-check errors', async () => {
   await withSearchCommandMocks(
     {
       queryVehicles: async () => [makeVehicleRow()],
-      checkExistingSearch: async () => {
+      findExistingSearch: async () => {
         throw new RangeError(privateErrorDetails);
       },
     },

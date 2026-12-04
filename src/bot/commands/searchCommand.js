@@ -1,4 +1,6 @@
 const { MessageFlags } = require('discord.js');
+const { formId, inventorySearchForm } = require('../utils/inventorySearchForm');
+const { readSearch, searchButton } = require('../utils/reopenSearch');
 const { summarizeError } = require('../../utils/errorSummary');
 const {
   attachSearchInteractionCollector,
@@ -12,16 +14,32 @@ const {
 const { normalizeSearchCriteria, validateSearchCriteria } = require('../utils/searchCriteria');
 
 async function handleSearchCommand(interaction, dependencies) {
-  const location = interaction.options.getString('location') || 'all';
-  const criteria = normalizeSearchCriteria({
-    make: interaction.options.getString('make'),
-    model: interaction.options.getString('model'),
-    yearRange: interaction.options.getString('year'),
-    status: interaction.options.getString('status'),
+  const saved = readSearch(interaction.customId);
+  if (interaction.customId?.startsWith('reopen-search:') && !saved) {
+    return interaction.reply({ ephemeral: true, content: 'These filters are no longer available. Start a fresh search below.',
+      components: [searchButton('inventory:start', 'Start a search')] });
+  }
+  if (saved && saved.ownerId !== interaction.user.id) {
+    return interaction.reply({ ephemeral: true, content: 'This search belongs to someone else.',
+      components: [searchButton('inventory:start', 'Start my own search')] });
+  }
+  const submitted = interaction.isModalSubmit?.() && interaction.customId === formId;
+  const option = key => submitted
+    ? (['location', 'status'].includes(key) ? interaction.fields.getStringSelectValues(key)[0] : interaction.fields.getTextInputValue(key))
+    : interaction.options?.getString(key);
+  if (!saved && !submitted && !['make', 'model', 'year', 'location', 'status'].some(option)) {
+    return interaction.showModal(inventorySearchForm());
+  }
+  const location = saved?.location || option('location') || 'all';
+  const criteria = saved?.criteria || normalizeSearchCriteria({
+    make: option('make'),
+    model: option('model'),
+    yearRange: option('year')?.replace(/[–—]/g, '-'),
+    status: option('status'),
   });
 
   try {
-    await interaction.deferReply(validateSearchCriteria(criteria) ? { flags: MessageFlags.Ephemeral } : undefined);
+    await interaction.deferReply(interaction.customId || validateSearchCriteria(criteria) ? { flags: MessageFlags.Ephemeral } : undefined);
     const initialSearchState = await createSearchState(location, criteria, dependencies);
     const message = await interaction.editReply(buildSearchViewPayload(initialSearchState, criteria));
 

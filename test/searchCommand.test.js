@@ -10,6 +10,35 @@ const {
   withSearchCommandMocks,
 } = require('../test-support/searchCommandHarness');
 
+test('bare search and the inventory button open the same form without querying', async () => {
+  const forms = [];
+  await withSearchCommandMocks({ queryVehicles: async () => assert.fail('premature query') }, async ({handleSearchCommand}) => {
+    for (const customId of [undefined, 'inventory:start']) {
+      const i = makeInteraction({});
+      i.customId = customId;
+      i.showModal = modal => forms.push(modal.toJSON());
+      await handleSearchCommand(i);
+    }
+  });
+  assert.deepEqual(forms[0], forms[1]);
+  assert.equal(forms[0].components.length, 5);
+  assert.deepEqual(forms[0].components.slice(3).map(c => c.component.options.find(o => o.default).value), ['all', 'ACTIVE']);
+});
+
+test('BMW form submission runs the selected filters privately without reopening the form', async () => {
+  const i = makeInteraction({});
+  i.isModalSubmit = () => true;
+  i.customId = 'inventory:search-form';
+  i.fields = {getTextInputValue: k => ({ make: 'BMW', model: '3 Series', year: '2006–2020' })[k],
+    getStringSelectValues: k => [k === 'status' ? 'ACTIVE' : 'treasurevalleyyards']};
+  const calls = [];
+  await withSearchCommandMocks({ queryVehicles: async (...args) => { calls.push(args); return []; },
+    getModelSuggestionsForNoResults: async () => ['3 SERIES'] }, async ({handleSearchCommand}) => handleSearchCommand(i));
+  assert.deepEqual(calls[0].slice(1), ['BMW', '3 SERIES', '2006-2020', 'ACTIVE']);
+  assert.equal(calls[0][0].length, 5);
+  assert.equal(i.deferOptions.flags, MessageFlags.Ephemeral);
+});
+
 test('invalid make returns ephemeral validation embed and stops query', async () => {
   let queryCalled = false;
   const interaction = makeInteraction({
@@ -27,7 +56,7 @@ test('invalid make returns ephemeral validation embed and stops query', async ()
           queryCalled = true;
           return [];
         },
-        checkExistingSearch: async () => false,
+        findExistingSearch: async () => false,
         addSavedSearch: async () => {},
       },
       async ({ handleSearchCommand }) => handleSearchCommand(interaction)
@@ -42,9 +71,28 @@ test('invalid make returns ephemeral validation embed and stops query', async ()
   assert.equal(joinedConsoleText(consoleCalls).toLowerCase().includes('not-a-real-make'), false);
   await interaction.message.collector.emitEnd();
   assert.equal(interaction.replies.length, 2);
-  assert.deepEqual(interaction.replies[1].components, []);
+  assert.equal(interaction.replies[1].components[0].components[0].label, 'Reopen');
   assert.match(interaction.replies[1].content, /expired/);
   assert.deepEqual(interaction.message.edits, []);
+});
+
+test('Reopen restores the original filters privately and rejects a different user', async () => {
+  const { rememberSearch } = require('../src/bot/utils/reopenSearch');
+  const owner = makeInteraction({});
+  const customId = rememberSearch(owner.user.id, 'boise', { make: 'BMW', model: '3 SERIES', yearRange: '2006-2020', status: 'ACTIVE' }).components[0].custom_id;
+  const calls = [];
+  await withSearchCommandMocks({ queryVehicles: async (...args) => { calls.push(args); return []; },
+    getModelSuggestionsForNoResults: async () => ['3 SERIES'] }, async ({handleSearchCommand}) => {
+    owner.customId = customId;
+    await handleSearchCommand(owner);
+    assert.deepEqual(calls, [[1020, 'BMW', '3 SERIES', '2006-2020', 'ACTIVE']]);
+    assert.equal(owner.deferOptions.flags, MessageFlags.Ephemeral);
+    const other = makeInteraction({}, 'not-owner');
+    other.customId = customId;
+    await handleSearchCommand(other);
+    assert.match(other.replies[0].content, /someone else/);
+    assert.equal(calls.length, 1);
+  });
 });
 
 test('private search expiry uses the native interaction webhook, never the channel-message endpoint', async (t) => {
@@ -88,8 +136,8 @@ test('private search expiry uses the native interaction webhook, never the chann
   });
   assert.equal(requests.length, 2);
   assert(requests.every(({ route }) => route === `/webhooks/${appId}/fixture-token/messages/%40original`));
-  assert.deepEqual(requests[1].body.components, []);
-  assert.match(requests[1].body.content, /expired.*\/search/);
+  assert.equal(requests[1].body.components[0].components[0].label, 'Reopen');
+  assert.match(requests[1].body.content, /expired.*Reopen/);
   assert.deepEqual(logs.filter(({ method }) => method === 'error'), []);
 });
 
@@ -152,7 +200,7 @@ test('no-result search responds with no-results embed and disabled pagination', 
   await withSearchCommandMocks(
     {
       queryVehicles: async () => [],
-      checkExistingSearch: async () => false,
+      findExistingSearch: async () => false,
       addSavedSearch: async () => {},
     },
     async ({ handleSearchCommand }) => handleSearchCommand(interaction)
@@ -171,7 +219,7 @@ test('no-result search responds with no-results embed and disabled pagination', 
 
   await interaction.message.collector.emitEnd();
   assert.equal(interaction.replies.length, 2);
-  assert.deepEqual(interaction.replies[1].components, []);
+  assert.equal(interaction.replies[1].components[0].components[0].label, 'Reopen');
   assert.deepEqual(interaction.message.edits, []);
 });
 
@@ -188,7 +236,7 @@ test('a recognized formatting variant does not suggest the same model back', asy
     {
       queryVehicles: async () => [],
       getModelSuggestionsForNoResults: async () => ['RX-7', 'RX 7', 'RX8'],
-      checkExistingSearch: async () => false,
+      findExistingSearch: async () => false,
       addSavedSearch: async () => {},
     },
     async ({ handleSearchCommand }) => handleSearchCommand(interaction)
@@ -255,7 +303,7 @@ test('location dropdown reruns search with same filters in selected location', a
 
       assert.deepEqual(queriedYardIds, [1020, 1021]);
       assert.equal(selectInteraction.updates.length, 1);
-      assert.match(selectInteraction.updates[0].embeds[0].data.description, /Location: caldwell/i);
+      assert.match(selectInteraction.updates[0].content, /Caldwell/);
     }
   );
 });

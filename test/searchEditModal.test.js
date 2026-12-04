@@ -30,7 +30,7 @@ async function createSession(t, criteria = initialCriteria) {
   const dependencies = {
     queryVehicles: async (...args) => { queryCalls.push(args); return []; },
     getModelSuggestionsForNoResults: async () => [],
-    checkExistingSearch: async () => false,
+    findExistingSearch: async () => false,
     addSavedSearch: async (...args) => saves.push(args),
   };
   const message = {
@@ -49,13 +49,14 @@ async function createSession(t, criteria = initialCriteria) {
 function submit(session, modal, fields, properties) {
   return session.send(interaction(session.client, modal.custom_id, {
     type: InteractionType.ModalSubmit,
-    fields: { getTextInputValue: (id) => fields[id] ?? '' },
+    fields: { getTextInputValue: (id) => fields[id] ?? '',
+      getStringSelectValues: id => [fields[id] ?? (id === 'location' ? 'boise' : 'ACTIVE')] },
     ...properties,
   }));
 }
 
 function modalValues(modal) {
-  return Object.fromEntries(modal.components.map(({ components: [field] }) => [field.custom_id, field.value]));
+  return Object.fromEntries(modal.components.map(({ component: f }) => [f.custom_id, f.value ?? f.options.find(o => o.default)?.value]));
 }
 
 test('native edit dialog is prefilled, private to its owner and nonce, and saves the rendered edit', async (t) => {
@@ -63,7 +64,7 @@ test('native edit dialog is prefilled, private to its owner and nonce, and saves
   const opened = await session.click('edit');
   const modal = opened.modals[0];
   assert.deepEqual(opened.responseMethods, ['showModal']);
-  assert.deepEqual(modalValues(modal), { make: 'TOYOTA', model: 'CAMRY', year: '2005', status: 'ACTIVE' });
+  assert.deepEqual(modalValues(modal), { make: 'TOYOTA', model: 'CAMRY', year: '2005', location: 'boise', status: 'ACTIVE' });
   assert.match(modal.custom_id, /^search:edit:[a-f0-9-]+$/);
   assert.equal(session.client.listenerCount(Events.InteractionCreate), 2);
   const outsider = await submit(session, modal, {}, { user: { id: 'other' } });
@@ -72,13 +73,13 @@ test('native edit dialog is prefilled, private to its owner and nonce, and saves
   assert.deepEqual(wrongNonce.responseMethods, []);
   // A dialog left open must not block normal controls or become stale after paging.
   assert.deepEqual((await session.click('next')).responseMethods, ['update']);
-  const edited = await submit(session, modal, { make: ' vw ', model: ' golf ', year: ' 2008-2010 ', status: ' new ' });
+  const edited = await submit(session, modal, { make: ' vw ', model: ' golf ', year: ' 2008–2010 ', status: 'NEW', location: 'caldwell' });
   assert.deepEqual(edited.responseMethods, ['deferUpdate', 'editReply']);
-  assert.deepEqual(session.queryCalls.at(-1), [1020, 'VOLKSWAGEN', 'GOLF', '2008-2010', 'NEW']);
-  assert.match(edited.updates[0].embeds[0].data.description, /Location: boise/);
+  assert.deepEqual(session.queryCalls.at(-1), [1021, 'VOLKSWAGEN', 'GOLF', '2008-2010', 'NEW']);
+  assert.match(edited.updates[0].content, /Caldwell/);
   assert.equal(session.client.listenerCount(Events.InteractionCreate), 1);
   await session.click('save');
-  assert.deepEqual(session.saves[0].slice(2, 8), ['1020', 'BOISE', 'VOLKSWAGEN', 'GOLF', '2008-2010', 'NEW']);
+  assert.deepEqual(session.saves[0].slice(2, 8), ['1021', 'CALDWELL', 'VOLKSWAGEN', 'GOLF', '2008-2010', 'NEW']);
 });
 
 test('invalid edits stay recoverable and cannot query inventory or save an alert', async (t) => {
@@ -100,7 +101,7 @@ test('invalid edits stay recoverable and cannot query inventory or save an alert
   const opened = await session.click('edit');
   const fixed = await submit(session, opened.modals[0], { make: ' toyota ', model: ' ', year: ' ', status: '' });
   assert.deepEqual(session.queryCalls, [[1020, 'TOYOTA', 'ANY', 'ANY', 'ACTIVE']]);
-  assert.match(fixed.updates[0].embeds[0].data.title, /TOYOTA ANY/);
+  assert.equal(fixed.updates[0].embeds[0].data.title, 'TOYOTA');
   await session.click('save');
   assert.deepEqual(session.saves[0].slice(4, 8), ['TOYOTA', 'ANY', 'ANY', 'ACTIVE']);
 });
@@ -132,14 +133,14 @@ test('reopening replaces the modal and search expiry still acknowledges its pend
   session.collector.stop('time');
   await tick();
   assert.equal(session.client.listenerCount(Events.InteractionCreate), 1);
-  assert.deepEqual(session.message.edits.at(-1).components, []);
+  assert.equal(session.message.edits.at(-1).components[0].components[0].label, 'Reopen');
   const outsider = await submit(session, second.modals[0], {}, { user: { id: 'other' } });
   assert.deepEqual(outsider.responseMethods, []);
   assert.equal(session.client.listenerCount(Events.InteractionCreate), 1);
   const expired = await submit(session, second.modals[0], {});
   assert.deepEqual(expired.responseMethods, ['reply']);
   assert.equal(expired.replies[0].ephemeral, true);
-  assert.match(expired.replies[0].content, /expired.*\/search/);
+  assert.match(expired.replies[0].content, /expired.*Reopen/);
   assert.deepEqual(expired.updates, []);
   assert.equal(session.client.listenerCount(Events.InteractionCreate), 0);
   assert.equal(session.queryCalls.length, queryCount);

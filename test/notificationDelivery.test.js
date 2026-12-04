@@ -30,6 +30,15 @@ test('user delivery rejects before fetch when the Discord client is not ready', 
   assert.equal(fetchCalled, false);
 });
 
+test('the manage button appears only below the last DM chunk', async () => {
+  const sends = [];
+  const client = { isReady: () => true, users: { fetch: async () => ({ send: p => sends.push(p) }) } };
+  await sendUserNotification(client, 'user-1', Array(11).fill({}), 'Alert match', 42);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0].components, undefined);
+  assert.equal(sends[1].components[0].components[0].custom_id, 'alerts:open-manager:42');
+});
+
 test('channel delivery rejects when a configured channel cannot be found', async () => {
   await assert.rejects(
     sendChannelNotification(
@@ -68,6 +77,7 @@ test('channel delivery fetches a channel that is not cached', async () => {
   );
 
   assert.equal(fetchedId, '111111111111111111');
+  assert.equal(sends[0].components, undefined);
   assert.equal(sends.length, 1);
 });
 
@@ -85,13 +95,16 @@ test('delivery splits messages after ten embeds', async () => {
       channels: { cache: { get: () => channel } },
     },
     '111111111111111111',
-    Array.from({ length: 11 }, (_value, index) => ({ index }))
+    Array.from({ length: 11 }, (_value, index) => ({ index })),
+    { websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW' }
   );
 
   assert.deepEqual(
     sends.map((payload) => payload.embeds.length),
     [10, 1]
   );
+  assert.equal(sends[0].components, undefined);
+  assert.equal(sends[1].components[0].components[0].label, 'View on website');
 });
 
 test('delivery starts a new message before exceeding payload size', async () => {

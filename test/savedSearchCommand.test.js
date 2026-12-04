@@ -63,8 +63,26 @@ test('savedsearch command renders an in-channel carousel', async () => {
     initialPayload.components[0].components.map(
       (button) => button.data.label
     ),
-    ['Prev Saved', 'Next Saved', 'Run', 'Delete', 'Pause Alerts']
+    ['View matches', 'Pause Alerts', 'Test DMs', 'Delete']
   );
+});
+
+test('DM shortcut selects the originating alert in the owner’s list; stale IDs never select another alert', async () => {
+  const run = createSavedSearchCommand({getSavedSearches: async user => {
+    assert.equal(user, 'owner');
+    return [1, 42, 3].map(id => createSavedSearch({id, make: id === 42 ? 'BMW' : 'Toyota'}));
+  }});
+  const interaction = makeInteraction('owner');
+  interaction.customId = 'alerts:open-manager:42';
+  await run(interaction);
+  const card = interaction.editReplyCalls[0].embeds[0].data;
+  assert.match(card.title, /^BMW/);
+  assert.equal(card.footer.text, 'Alert 2 of 3');
+  const stale = makeInteraction('owner');
+  stale.customId = 'alerts:open-manager:99';
+  await run(stale);
+  assert.match(stale.editReplyCalls[0].content, /no longer/);
+  assert.equal(stale.editReplyCalls[0].embeds, undefined);
 });
 
 test('savedsearch command redacts retrieval errors', async () => {

@@ -1,11 +1,13 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { alertLabel } = require('../../utils/alertLabel');
+const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { YARDS } = require('../../config/yards');
 const { convertYardIdToLocation } = require('./locationUtils');
 const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
 const {
   buildSearchResultsEmbed,
-  getSearchResultPageCount,
 } = require('./vehicleSearchResults');
+const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 
 const ALL_YARD_IDS_CANONICAL = Object.freeze(
   YARDS.map((yard) => String(yard.id)).sort()
@@ -60,47 +62,21 @@ function inferSearchLocation(yardId) {
   return convertYardIdToLocation(yardId).toLowerCase().replace(/\s+/g, '');
 }
 
-function formatSavedSearchDate(rawDate) {
-  const parsed = new Date(rawDate);
-  if (Number.isNaN(parsed.getTime())) return 'Unknown';
-  return parsed.toLocaleDateString('en-US', {
-    month: 'numeric',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
 function buildSavedSearchComponents(currentIndex, totalCount, currentSearch) {
-  const isPaused = normalizeFrequency(currentSearch.frequency) === 'paused';
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`prev:${currentIndex}:${currentSearch.id}`)
-        .setLabel('Prev Saved')
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(currentIndex === 0),
-      new ButtonBuilder()
-        .setCustomId(`next:${currentIndex}:${currentSearch.id}`)
-        .setLabel('Next Saved')
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(currentIndex === totalCount - 1),
-      new ButtonBuilder()
-        .setCustomId(`run:${currentIndex}:${currentSearch.id}`)
-        .setLabel('Run')
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId(`delete:${currentIndex}:${currentSearch.id}`)
-        .setLabel('Delete')
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(`pause:${currentIndex}:${currentSearch.id}`)
-        .setLabel(isPaused ? 'Resume Alerts' : 'Pause Alerts')
-        .setStyle(ButtonStyle.Secondary)
-    ),
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('test-dm').setLabel('Test DMs').setStyle(ButtonStyle.Secondary)
-    ),
-  ];
+  const button = (action, label, style = ButtonStyle.Secondary) => new ButtonBuilder()
+    .setCustomId(`${action}:${currentIndex}:${currentSearch.id}`).setLabel(label).setStyle(style);
+  const paused = normalizeFrequency(currentSearch.frequency) === 'paused';
+  const rows = [new ActionRowBuilder().addComponents(
+    button('run', 'View matches', ButtonStyle.Primary),
+    button('pause', paused ? 'Resume Alerts' : 'Pause Alerts'),
+    new ButtonBuilder().setCustomId('test-dm').setLabel('Test DMs').setStyle(ButtonStyle.Secondary),
+    button('delete', 'Delete', ButtonStyle.Danger)
+  )];
+  if (totalCount > 1) rows.push(new ActionRowBuilder().addComponents(
+    button('prev', 'Previous alert').setDisabled(currentIndex === 0),
+    button('next', 'Next alert').setDisabled(currentIndex === totalCount - 1)
+  ));
+  return rows;
 }
 
 function buildSearchResultsComponents(
@@ -140,29 +116,23 @@ function buildSearchResultsComponents(
 }
 
 function describeAlertDelivery(status) {
-  if (status === 'NEW') return 'Daily DM with matching vehicles marked New.';
-  if (status === 'INACTIVE') return 'Daily DM with matching inactive vehicles.';
-  return 'Daily DM with all matching available vehicles, including new arrivals—not just newly arrived vehicles.';
+  return { NEW: 'New arrivals only', INACTIVE: 'Inactive vehicles only' }[status]
+    || 'All available matches, including new arrivals';
 }
 
 function buildSavedSearchEmbed(search, currentIndex, totalCount) {
-  const alertsState = normalizeFrequency(search.frequency) === 'paused' ? 'Paused' : 'Active';
+  const paused = normalizeFrequency(search.frequency) === 'paused';
+  const location = search.yard_id ? inferSearchLocation(search.yard_id) : '';
+  const yard = location === 'all' ? 'All yards' : location === 'treasurevalleyyards'
+    ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name;
   const groupNote = describeSearchGroup(search.make, search.model);
-  return new EmbedBuilder()
-    .setColor(0x0099ff)
-    .setTitle(
-      `Saved Search: ${search.make} ${search.model} (${search.year_range})`
-    )
-    .setDescription(
-      `Yard: ${search.yard_name}\n` +
-        `Inventory filter: ${search.status}\n` +
-        `Alerts: ${alertsState}\n` +
-        `${describeAlertDelivery(search.status)}\n` +
-        (groupNote ? `${groupNote}\n` : '') +
-        `Created: ${formatSavedSearchDate(search.create_date)}\n` +
-        `Last Updated: ${formatSavedSearchDate(search.update_date)}`
-    )
-    .setFooter({ text: `Viewing ${currentIndex + 1} of ${totalCount}` });
+  const embed = new EmbedBuilder()
+    .setColor(paused ? 0x64748b : 0x1abc9c)
+    .setAuthor({ name: paused ? 'Saved alert · DMs paused' : 'Saved alert · Daily DM' })
+    .setTitle(alertLabel(search.make, search.model, search.year_range).slice(0, 256))
+    .setDescription([yard, describeAlertDelivery(search.status), groupNote].filter(Boolean).join('\n\n'));
+  if (totalCount > 1) embed.setFooter({ text: `Alert ${currentIndex + 1} of ${totalCount}` });
+  return embed;
 }
 
 class SavedSearchSession {
@@ -207,12 +177,17 @@ class SavedSearchSession {
   activateResults(index, vehicles, suggestedModels) {
     this.#currentIndex = this.#clampIndex(index);
     const currentSearch = this.getSearch();
+    const cards = buildMatchPages(vehicles, currentSearch.status);
     this.#resultsState = {
       searchId: currentSearch.id,
       location: inferSearchLocation(currentSearch.yard_id),
-      vehicles,
+      cards,
+      website: inventoryWebsiteUrl({ yardId: currentSearch.yard_id, vehicles }, {
+        make: currentSearch.make || 'ANY', model: currentSearch.model || 'ANY',
+        yearRange: currentSearch.year_range || 'ANY', status: currentSearch.status || 'ACTIVE',
+      }),
       currentPage: 0,
-      totalPages: getSearchResultPageCount(vehicles),
+      totalPages: cards.length,
       suggestedModels,
     };
   }
@@ -287,27 +262,30 @@ class SavedSearchSession {
 
   buildResultsViewPayload() {
     const currentSearch = this.getSearch();
+    const card = this.#resultsState.cards[this.#resultsState.currentPage];
     return {
-      content: '',
+      content: card ? alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range) : '',
       embeds: [
-        buildSearchResultsEmbed({
+        card || buildSearchResultsEmbed({
           location: this.#resultsState.location,
           make: currentSearch.make || 'Any',
           model: currentSearch.model || 'Any',
           yearRange: currentSearch.year_range || 'Any',
           status: currentSearch.status || 'ACTIVE',
-          vehicles: this.#resultsState.vehicles,
+          vehicles: [],
           currentPage: this.#resultsState.currentPage,
           totalPages: this.#resultsState.totalPages,
           suggestedModels: this.#resultsState.suggestedModels,
         }),
       ],
-      components: buildSearchResultsComponents(
+      components: [...buildSearchResultsComponents(
         this.#resultsState.currentPage,
         this.#resultsState.totalPages,
         currentSearch,
         this.#currentIndex
-      ),
+      ), ...(this.#resultsState.website ? [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('View on website').setURL(this.#resultsState.website)
+      )] : [])],
     };
   }
 

@@ -19,7 +19,7 @@ test('run switches to search-style results with pagination controls', async () =
 
   await runCommand(interaction);
   await emitCollectorAction(interaction, {
-    customId: getButtonByLabel(interaction.editReplyCalls[0], 'Run').data
+    customId: getButtonByLabel(interaction.editReplyCalls[0], 'View matches').data
       .custom_id,
     userId: 'user-run-test',
     async onUpdate(payload) {
@@ -28,9 +28,10 @@ test('run switches to search-style results with pagination controls', async () =
   });
 
   const embedData = updatedPayload.embeds[0].data;
-  assert.equal(embedData.title, 'TOYOTA CAMRY');
-  assert.match(embedData.description, /Years: ANY.*Location: boise.*Status: ACTIVE/);
-  assert.ok(embedData.fields.some((field) => /TOYOTA CAMRY/i.test(field.name)));
+  assert.equal(embedData.title, 'Boise');
+  assert.equal(updatedPayload.components[1].components[0].toJSON().url, 'https://www.jalopybot.com/inventory?yard=BOISE&make=TOYOTA&model=CAMRY');
+  assert.equal(embedData.author.name, 'Still available');
+  assert.match(embedData.description, /CAMRY/);
   assert.deepEqual(
     updatedPayload.components[0].components.map(
       (button) => button.data.label
@@ -45,12 +46,12 @@ test('result pagination remains inside the active session', async () => {
   const runCommand = createSavedSearchCommand({
     getSavedSearches: async () => [createSavedSearch({ id: 100 })],
     queryVehicles: async () =>
-      Array.from({ length: 21 }, (_, index) => makeVehicleRow(index)),
+      Array.from({ length: 26 }, (_, index) => makeVehicleRow(index)),
   });
 
   await runCommand(interaction);
   await emitCollectorAction(interaction, {
-    customId: getButtonByLabel(interaction.editReplyCalls[0], 'Run').data
+    customId: getButtonByLabel(interaction.editReplyCalls[0], 'View matches').data
       .custom_id,
     userId: 'user-results-pages',
     async onUpdate(payload) {
@@ -120,7 +121,7 @@ test('back returns from results to the saved-search carousel', async () => {
   await runCommand(interaction);
   const onUpdate = async (payload) => updates.push(payload);
   await emitCollectorAction(interaction, {
-    customId: getButtonByLabel(interaction.editReplyCalls[0], 'Run').data
+    customId: getButtonByLabel(interaction.editReplyCalls[0], 'View matches').data
       .custom_id,
     userId: 'user-back-test',
     onUpdate,
@@ -131,13 +132,13 @@ test('back returns from results to the saved-search carousel', async () => {
     onUpdate,
   });
 
-  assert.equal(updates[0].embeds[0].data.title, 'TOYOTA CAMRY');
-  assert.match(updates[1].embeds[0].data.title, /Saved Search:/i);
+  assert.equal(updates[0].embeds[0].data.title, 'Boise');
+  assert.match(updates[1].embeds[0].data.author.name, /Saved alert/);
   assert.deepEqual(
     updates[1].components[0].components.map(
       (button) => button.data.label
     ),
-    ['Prev Saved', 'Next Saved', 'Run', 'Delete', 'Pause Alerts']
+    ['View matches', 'Pause Alerts', 'Test DMs', 'Delete']
   );
 });
 
@@ -162,13 +163,13 @@ test('next and previous cycle through saved searches in place', async () => {
   await emitCollectorAction(interaction, {
     customId: getButtonByLabel(
       interaction.editReplyCalls[0],
-      'Next Saved'
+      'Next alert'
     ).data.custom_id,
     userId: 'user-nav-test',
     onUpdate,
   });
   await emitCollectorAction(interaction, {
-    customId: getButtonByLabel(updates[0], 'Prev Saved').data.custom_id,
+    customId: getButtonByLabel(updates[0], 'Previous alert').data.custom_id,
     userId: 'user-nav-test',
     onUpdate,
   });

@@ -1,10 +1,8 @@
 const { summarizeError } = require('../../utils/errorSummary');
+const { managerTarget, manageAlertsRow } = require('../utils/manageAlertsButton');
 const {
   SavedSearchSession,
 } = require('../utils/savedSearchSession');
-const {
-  sortVehiclesForSearchView,
-} = require('../utils/vehicleSearchResults');
 
 const SAVED_SEARCH_SESSION_MS = 2 * 60 * 1000;
 
@@ -17,10 +15,9 @@ async function runSavedSearch(interaction, session, index, dependencies) {
     currentSearch.year_range || 'ANY',
     currentSearch.status || 'ACTIVE'
   );
-  const sortedVehicles = sortVehiclesForSearchView(vehicles);
   const normalizedModel = String(currentSearch.model || 'ANY').toUpperCase();
   const suggestedModels =
-    sortedVehicles.length === 0 && normalizedModel !== 'ANY'
+    vehicles.length === 0 && normalizedModel !== 'ANY'
       ? await dependencies.getModelSuggestionsForNoResults(
           currentSearch.make || 'ANY',
           normalizedModel,
@@ -29,7 +26,7 @@ async function runSavedSearch(interaction, session, index, dependencies) {
         )
       : [];
 
-  session.activateResults(index, sortedVehicles, suggestedModels);
+  session.activateResults(index, vehicles, suggestedModels);
   await interaction.editReply(session.buildResultsViewPayload());
 }
 
@@ -135,6 +132,15 @@ async function startSavedSearchSession(
   dependencies
 ) {
   const session = new SavedSearchSession(savedSearches);
+  const target = managerTarget(interaction.customId);
+  if (target) {
+    const index = savedSearches.findIndex(search => String(search.id) === target);
+    if (index < 0) {
+      await interaction.editReply({ content: 'This alert is no longer in your saved alerts.', components: [manageAlertsRow()] });
+      return;
+    }
+    session.showSaved(index);
+  }
   await interaction.editReply(session.buildSavedViewPayload());
 
   const replyMessage = await interaction.fetchReply();
@@ -149,8 +155,8 @@ async function startSavedSearchSession(
   async function clearExpiredControls() {
     try {
       await interaction.editReply({
-        content: 'These controls have expired. Use `/savedsearch` to reopen. Your alerts keep their current settings.',
-        components: [],
+        content: 'Alert manager expired · Your saved alerts haven’t changed.',
+        components: [manageAlertsRow(session.getSearch()?.id, 'Reopen')],
       });
     } catch (error) {
       console.error('Unable to disable saved-search carousel buttons:', summarizeError(error));

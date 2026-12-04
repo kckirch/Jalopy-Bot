@@ -33,11 +33,15 @@ function addSavedSearch(
   });
 }
 
-async function checkExistingSearch(userId, yardId, make, model, yearRange, status) {
+async function findExistingSearch(userId, yardId, make, model, yearRange, status) {
   const searches = await getSavedSearches(String(userId).trim());
-  return searches.some((search) => matchesSavedSearchCriteria(search, {
+  return searches.find((search) => matchesSavedSearchCriteria(search, {
     yardId, make, model, yearRange, status,
   }));
+}
+
+async function checkExistingSearch(...criteria) {
+  return Boolean(await findExistingSearch(...criteria));
 }
 
 function setSavedSearchFrequency(searchId, frequency) {
@@ -122,6 +126,7 @@ module.exports = {
   getAllSavedSearches,
   addSavedSearch,
   checkExistingSearch,
+  findExistingSearch,
   setSavedSearchFrequency,
   deleteSavedSearch,
 };

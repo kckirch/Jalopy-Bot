@@ -1,8 +1,9 @@
 const { summarizeError } = require('../../utils/errorSummary');
+const { rememberSearch } = require('../utils/reopenSearch');
 const { handleSearchAction } = require('./searchInteractionActions');
 const { randomUUID } = require('node:crypto');
 const { InteractionCollector, InteractionType } = require('discord.js');
-const { buildSearchEditModal } = require('../utils/searchInteractionView');
+const { inventorySearchForm } = require('../utils/inventorySearchForm');
 
 const SEARCH_SESSION_MS = 2 * 60 * 1000;
 
@@ -18,7 +19,7 @@ async function openSearchEditModal(interaction, session, onSubmit) {
   });
   pending.on('collect', (submission) => onSubmit(submission, criteriaAtOpen, stateAtOpen));
   try {
-    await interaction.showModal(buildSearchEditModal(session.criteria, customId));
+    await interaction.showModal(inventorySearchForm(customId, session.criteria, stateAtOpen.location));
   } catch (error) {
     pending.stop('failed');
     throw error;
@@ -80,7 +81,8 @@ function attachSearchInteractionCollector(
     modalCollector?.stop('replaced');
     modalCollector = await openSearchEditModal(interaction, session, async (submission, criteriaAtOpen, stateAtOpen) => {
       if (expired || criteriaAtOpen !== session.criteria || stateAtOpen !== session.searchState) {
-        await submission.reply({ content: 'This search changed or expired while you were editing. Reopen Edit Search or run `/search` again.', ephemeral: true })
+        await submission.reply({ content: 'This search changed or expired while you were editing. Reopen the latest filters to continue.', ephemeral: true,
+          components: [rememberSearch(ownerId, session.searchState.location, session.criteria)] })
           .catch((error) => console.error('Unable to report stale search edit:', summarizeError(error)));
         return;
       }
@@ -90,8 +92,8 @@ function attachSearchInteractionCollector(
   async function clearExpiredControls() {
     try {
       await editReply({
-        content: 'These search controls have expired. Run `/search` again, or `/savedsearch` to manage alerts you saved.',
-        components: [],
+        content: 'Search expired · Reopen to refresh these results with the same filters.',
+        components: [rememberSearch(ownerId, session.searchState.location, session.criteria)],
       });
     } catch (error) {
       console.error('Error clearing expired search components:', summarizeError(error));

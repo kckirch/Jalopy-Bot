@@ -7,7 +7,7 @@ const {
   withSearchCommandMocks,
 } = require('../test-support/searchCommandHarness');
 
-test('save-search button flow calls checkExistingSearch and addSavedSearch', async () => {
+test('save-search button flow calls findExistingSearch and addSavedSearch', async () => {
   const interaction = makeSearchInteraction();
   const addSavedSearchCalls = [];
   const existingChecks = [];
@@ -15,7 +15,7 @@ test('save-search button flow calls checkExistingSearch and addSavedSearch', asy
   await withSearchCommandMocks(
     {
       queryVehicles: async () => [makeVehicleRow()],
-      checkExistingSearch: async (...args) => {
+      findExistingSearch: async (...args) => {
         existingChecks.push(args);
         return false;
       },
@@ -43,8 +43,11 @@ test('save-search button flow calls checkExistingSearch and addSavedSearch', asy
       assert.equal(addSavedSearchCalls[0][5], 'CAMRY');
       assert.equal(addSavedSearchCalls[0][6], '2005');
       assert.equal(buttonInteraction.replyCalls.length, 1);
-      assert.match(buttonInteraction.replyCalls[0].content, /Alert saved: TOYOTA CAMRY/);
-      assert.match(buttonInteraction.replyCalls[0].content, /Daily DM.*not just newly arrived/);
+      const [card] = buttonInteraction.replyCalls[0].embeds;
+      assert.equal(card.author.name, '✓ Alert saved');
+      assert.equal(buttonInteraction.replyCalls[0].components[0].components[0].custom_id, 'alerts:open-manager:1');
+      assert.equal(card.title, 'TOYOTA CAMRY · 2005');
+      assert.match(card.description, /Daily DM · All available matches/);
       assert.deepEqual(buttonInteraction.deferOptions, { ephemeral: true });
       assert.deepEqual(buttonInteraction.responseMethods, ['deferReply', 'editReply']);
     }
@@ -71,7 +74,7 @@ test('save-search for ALL location uses canonical yard ID for duplicate detectio
           vehicle_year: 2008,
         }),
       ],
-      checkExistingSearch: async (...args) => {
+      findExistingSearch: async (...args) => {
         existingChecks.push(args);
         return false;
       },
@@ -104,7 +107,7 @@ test('duplicate saved search does not call addSavedSearch', async () => {
   await withSearchCommandMocks(
     {
       queryVehicles: async () => [makeVehicleRow({ row_number: 2 })],
-      checkExistingSearch: async () => true,
+      findExistingSearch: async () => ({ id: 42 }),
       addSavedSearch: async () => {
         addCalls += 1;
       },
@@ -124,7 +127,9 @@ test('duplicate saved search does not call addSavedSearch', async () => {
   );
 
   assert.equal(addCalls, 0);
-  assert.match(duplicateReply.content, /already saved.*settings have not changed/);
+  assert.equal(duplicateReply.components[0].components[0].custom_id, 'alerts:open-manager:42');
+  assert.equal(duplicateReply.embeds[0].author.name, 'Already saved');
+  assert.match(duplicateReply.embeds[0].footer.text, /Settings unchanged/);
 });
 
 test('manage-alerts result action opens the existing private manager without deleting', async () => {
@@ -166,7 +171,7 @@ test('manage-alerts result action opens the existing private manager without del
 
       assert.deepEqual(deletedSearchIds, []);
       assert.equal(buttonInteraction.replyCalls.length, 1);
-      assert.match(buttonInteraction.replyCalls[0].embeds[0].data.title, /Saved Search: TOYOTA CAMRY/);
+      assert.match(buttonInteraction.replyCalls[0].embeds[0].data.title, /TOYOTA CAMRY/);
       assert.deepEqual(buttonInteraction.deferOptions, { ephemeral: true });
     }
   );

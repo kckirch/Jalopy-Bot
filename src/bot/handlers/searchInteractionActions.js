@@ -4,7 +4,7 @@ const {
 } = require('../../database/vehicleQueryManager');
 const {
   addSavedSearch,
-  checkExistingSearch,
+  findExistingSearch,
   deleteSavedSearch,
   getSavedSearches,
   setSavedSearchFrequency,
@@ -25,7 +25,7 @@ const {
 
 const DEFAULT_DEPENDENCIES = Object.freeze({
   addSavedSearch,
-  checkExistingSearch,
+  findExistingSearch,
   deleteSavedSearch,
   getModelSuggestionsForNoResults,
   getSavedSearches,

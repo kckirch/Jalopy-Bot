@@ -1,10 +1,7 @@
 const {
   convertLocationToYardId,
 } = require('../utils/locationUtils');
-const {
-  getSearchResultPageCount,
-  sortVehiclesForSearchView,
-} = require('../utils/vehicleSearchResults');
+const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 const { validateSearchCriteria } = require('../utils/searchCriteria');
 const { getMakeSuggestions, normalizeModelForLooseComparison: normalize } = require('../../database/vehicleSearchNormalization');
 const { getSearchGroup, getSearchGroups } = require('../../database/vehicleSearchGroups');
@@ -41,17 +38,18 @@ async function createSearchState(targetLocation, criteria, dependencies) {
   const knownModel = targetVehicles.length > 0 || criteria.model === 'ANY' || Boolean(group) ||
     suggestions.some((model) => normalize(model) === normalize(criteria.model));
   const suggestedModels = knownModel ? [] : suggestions.filter((model) => normalize(model) !== normalize(criteria.model));
-  const sortedVehicles = sortVehiclesForSearchView(targetVehicles);
+  const cards = buildMatchPages(targetVehicles, criteria.status);
 
   return {
     location: targetLocation,
     yardId: targetYardId,
-    vehicles: sortedVehicles,
+    vehicles: targetVehicles,
+    cards,
     suggestedModels,
     knownModel,
     groups: getSearchGroups(criteria.make, criteria.model),
     currentPage: 0,
-    totalPages: getSearchResultPageCount(sortedVehicles),
+    totalPages: cards.length,
   };
 }
 

@@ -1,4 +1,7 @@
 const { handleAutocompleteInteraction } = require('./autocompleteHandler');
+const { manageAlertsId, managerTarget } = require('../utils/manageAlertsButton');
+const { isSearchButton } = require('../utils/reopenSearch');
+const { formId } = require('../utils/inventorySearchForm');
 const { handleCommandsCommand } = require('../commands/commandsCommand');
 const { handleRunTestSchedulerCommand } = require('../commands/runTestSchedulerCommand');
 const { handleSavedSearchCommand } = require('../commands/savedSearchCommand');
@@ -27,8 +30,11 @@ function createInteractionHandler({
         return;
       }
 
-      if (interaction.isCommand()) {
-        const commandName = interaction.commandName;
+      const openAlerts = interaction.isButton?.() && (interaction.customId === manageAlertsId || managerTarget(interaction.customId));
+      const openSearch = (interaction.isButton?.() && isSearchButton(interaction.customId))
+        || (interaction.isModalSubmit?.() && interaction.customId === formId);
+      if (openSearch || openAlerts || interaction.isCommand()) {
+        const commandName = openSearch ? 'search' : openAlerts ? 'savedsearch' : interaction.commandName;
         if (!(await ensureCommandAccess(interaction, commandName))) {
           return;
         }
