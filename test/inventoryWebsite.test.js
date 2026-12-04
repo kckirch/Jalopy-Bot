@@ -4,6 +4,13 @@ const { inventoryWebsiteUrl } = require('../src/bot/utils/inventoryWebsite');
 const criteria = { make: 'BMW', model: '3 SERIES', yearRange: 'ANY', status: 'ACTIVE' };
 const row = { vehicle_make: 'BMW', vehicle_model: '3 SERIES' };
 
+test('generation links enforce their year window even after editing the years', () => {
+  const link = yearRange => inventoryWebsiteUrl({yardId:'ALL',vehicles:[row]}, {...criteria, model:'GENERATION: E9X (APPROX)', yearRange});
+  assert.equal(new URL(link('ANY')).searchParams.get('year'), '2006-2013');
+  assert.equal(new URL(link('2001-2008,2011,2014')).searchParams.get('year'), '2006-2008,2011');
+  assert.equal(link('2014'), null);
+});
+
 test('Boise link matches the website format; expanded searches carry every matching model', () => {
   assert.equal(inventoryWebsiteUrl({yardId: 1020, vehicles: [row]}, criteria),
     'https://www.jalopybot.com/inventory?yard=BOISE&make=BMW&model=3SERIES');

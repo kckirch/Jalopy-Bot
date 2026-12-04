@@ -1,5 +1,17 @@
 const { YARDS } = require('../../config/yards');
+const { getSearchGroup } = require('../../database/vehicleSearchGroups');
 const { normalizeModelForLooseComparison } = require('../../database/vehicleSearchNormalization');
+
+function websiteYears({ make, model, yearRange }) {
+  const window = getSearchGroup(make, model)?.years;
+  if (!window) return yearRange;
+  if (yearRange === 'ANY') return window.join('-');
+  return yearRange.split(',').flatMap(part => {
+    const [first, last = first] = part.trim().split('-').map(Number);
+    const start = Math.max(first, window[0]), end = Math.min(last, window[1]);
+    return start > end ? [] : [start === end ? String(start) : `${start}-${end}`];
+  }).join(',');
+}
 
 function inventoryWebsiteUrl({ yardId, vehicles }, criteria) {
   if (!vehicles.length) return null;
@@ -22,7 +34,9 @@ function inventoryWebsiteUrl({ yardId, vehicles }, criteria) {
       url.searchParams.append(key, value);
     }
   }
-  if (criteria.yearRange !== 'ANY') url.searchParams.set('year', criteria.yearRange);
+  const year = websiteYears(criteria);
+  if (!year) return null;
+  if (year !== 'ANY') url.searchParams.set('year', year);
   if (criteria.status !== 'ACTIVE') url.searchParams.set('status', criteria.status);
   return url.href.length <= 512 ? url.href : null;
 }
