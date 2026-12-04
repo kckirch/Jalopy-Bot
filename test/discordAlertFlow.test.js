@@ -195,7 +195,7 @@ test('zero-result search saves, appears through All and grouped-yard managers, a
 test('legacy grouped-yard ordering and make aliases deduplicate without altering stored rows', async () => {
   const id = await searches.addSavedSearch('flow-user', 'Fixture', '1021, 1020', 'Original name', 'VW', 'GOLF', 'ANY', 'ACTIVE', 'keep');
   const before = await searches.getSavedSearches('flow-user');
-  assert.equal(await searches.checkExistingSearch('flow-user', [1020, 1021], 'VOLKSWAGEN', 'golf', 'Any', 'ACTIVE'), true);
+  assert.equal((await searches.findExistingSearch('flow-user', [1020, 1021], 'VOLKSWAGEN', 'golf', 'Any', 'ACTIVE')).id, id);
   assert.deepEqual((await searches.getSavedSearches('flow-user', convertLocationToYardId('TreasureValleyYards'))).map((row) => row.id), [id]);
   assert.deepEqual(await searches.getSavedSearches('flow-user'), before);
   assert.deepEqual(await searches.getSavedSearches('different-user', 'ALL'), []);

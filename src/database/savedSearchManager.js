@@ -40,10 +40,6 @@ async function findExistingSearch(userId, yardId, make, model, yearRange, status
   }));
 }
 
-async function checkExistingSearch(...criteria) {
-  return Boolean(await findExistingSearch(...criteria));
-}
-
 function setSavedSearchFrequency(searchId, frequency) {
   const sql = `
     UPDATE saved_searches
@@ -125,7 +121,6 @@ module.exports = {
   getSavedSearches,
   getAllSavedSearches,
   addSavedSearch,
-  checkExistingSearch,
   findExistingSearch,
   setSavedSearchFrequency,
   deleteSavedSearch,
