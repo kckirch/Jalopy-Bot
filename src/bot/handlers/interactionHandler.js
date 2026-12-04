@@ -17,6 +17,16 @@ const DEFAULT_COMMAND_HANDLERS = Object.freeze({
   search: handleSearchCommand,
 });
 
+function commandForInteraction(interaction) {
+  const id = interaction.customId;
+  if (interaction.isButton?.()) {
+    if (id === manageAlertsId || managerTarget(id)) return 'savedsearch';
+    if (isSearchButton(id)) return 'search';
+  }
+  if (interaction.isModalSubmit?.() && id === formId) return 'search';
+  return interaction.isCommand() ? interaction.commandName : null;
+}
+
 function createInteractionHandler({
   commandHandlers = DEFAULT_COMMAND_HANDLERS,
   ensureCommandAccess = ensureElevatedCommandAccess,
@@ -30,11 +40,8 @@ function createInteractionHandler({
         return;
       }
 
-      const openAlerts = interaction.isButton?.() && (interaction.customId === manageAlertsId || managerTarget(interaction.customId));
-      const openSearch = (interaction.isButton?.() && isSearchButton(interaction.customId))
-        || (interaction.isModalSubmit?.() && interaction.customId === formId);
-      if (openSearch || openAlerts || interaction.isCommand()) {
-        const commandName = openSearch ? 'search' : openAlerts ? 'savedsearch' : interaction.commandName;
+      const commandName = commandForInteraction(interaction);
+      if (commandName) {
         if (!(await ensureCommandAccess(interaction, commandName))) {
           return;
         }

@@ -126,11 +126,7 @@ async function handleSessionAction(
   }
 }
 
-async function startSavedSearchSession(
-  interaction,
-  savedSearches,
-  dependencies
-) {
+async function startSavedSearchSession(interaction, savedSearches, dependencies) {
   const session = new SavedSearchSession(savedSearches);
   const target = managerTarget(interaction.customId);
   if (target) {

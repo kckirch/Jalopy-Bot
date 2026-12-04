@@ -13,6 +13,12 @@ const {
 } = require('../utils/searchInteractionView');
 const { normalizeSearchCriteria, validateSearchCriteria } = require('../utils/searchCriteria');
 
+function searchFilters(saved, option) {
+  return { location: saved?.location || option('location') || 'all',
+    criteria: saved?.criteria || normalizeSearchCriteria({ make: option('make'), model: option('model'),
+      yearRange: option('year')?.replace(/[–—]/g, '-'), status: option('status') }) };
+}
+
 async function handleSearchCommand(interaction, dependencies) {
   const saved = readSearch(interaction.customId);
   if (interaction.customId?.startsWith('reopen-search:') && !saved) {
@@ -30,13 +36,7 @@ async function handleSearchCommand(interaction, dependencies) {
   if (!saved && !submitted && !['make', 'model', 'year', 'location', 'status'].some(option)) {
     return interaction.showModal(inventorySearchForm());
   }
-  const location = saved?.location || option('location') || 'all';
-  const criteria = saved?.criteria || normalizeSearchCriteria({
-    make: option('make'),
-    model: option('model'),
-    yearRange: option('year')?.replace(/[–—]/g, '-'),
-    status: option('status'),
-  });
+  const { location, criteria } = searchFilters(saved, option);
 
   try {
     await interaction.deferReply(interaction.customId || validateSearchCriteria(criteria) ? { flags: MessageFlags.Ephemeral } : undefined);
