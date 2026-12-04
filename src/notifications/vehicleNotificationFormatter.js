@@ -6,11 +6,15 @@ const { YARDS } = require('../config/yards');
 const colors = { BOISE: 0x3498db, CALDWELL: 0x1abc9c, GARDENCITY: 0xe67e22,
   NAMPA: 0x9b59b6, TRUSTYPICKAPART: 0xf1c40f, TWINFALLS: 0x5865f2 };
 
-function dailyLine(vehicle, sessionID) {
+function vehicleHeading(vehicle) {
   const make = String(vehicle.vehicle_make);
   const label = make.length <= 3 ? make : make.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const row = String(vehicle.row_number ?? '').trim();
-  const lines = [`• \`${vehicle.vehicle_year}\` **${label}** *${vehicle.vehicle_model}*` + (row ? ` · \`Row ${row}\`` : '')];
+  return `• \`${vehicle.vehicle_year}\` **${label}** *${vehicle.vehicle_model}*` + (row ? ` · \`Row ${row}\`` : '');
+}
+
+function dailyLine(vehicle, sessionID) {
+  const lines = [vehicleHeading(vehicle)];
   const dates = [];
   const latest = sessionID ? ['last_updated', 'Updated'] : ['last_seen', 'Last seen on yard website'];
   for (const [key, caption] of [['first_seen', 'First seen'], latest]) {
