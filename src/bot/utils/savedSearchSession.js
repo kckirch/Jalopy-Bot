@@ -41,6 +41,7 @@ function areSameYardIdSets(left, right) {
 }
 
 function inferSearchLocation(yardId) {
+  if (String(yardId).trim().toUpperCase() === 'ALL') return 'all';
   const normalizedIds = normalizeYardIds(yardId);
   if (areSameYardIdSets(normalizedIds, ALL_YARD_IDS_CANONICAL)) {
     return 'all';
@@ -121,7 +122,7 @@ function buildSavedSearchEmbed(search, currentIndex, totalCount) {
   const paused = normalizeFrequency(search.frequency) === 'paused';
   const location = search.yard_id ? inferSearchLocation(search.yard_id) : '';
   const yard = location === 'all' ? 'All yards' : location === 'treasurevalleyyards'
-    ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name;
+    ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name || 'Unknown yard';
   const groupNote = describeSearchGroup(search.make, search.model);
   const embed = new EmbedBuilder()
     .setColor(paused ? 0x64748b : 0x1abc9c)
