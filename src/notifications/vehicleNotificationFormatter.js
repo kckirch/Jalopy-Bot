@@ -63,6 +63,8 @@ function buildSavedSearchTitle(search) {
 
 function buildVehicleEmbeds(vehicles, title, status) {
   const sorted = [...vehicles].sort((a, b) =>
+    String(a.yard_name ?? '').localeCompare(String(b.yard_name ?? '')) ||
+    String(b.first_seen ?? '').replace('T', ' ').localeCompare(String(a.first_seen ?? '').replace('T', ' ')) ||
     getDailyVehicleSortKey(a).localeCompare(getDailyVehicleSortKey(b))
   );
   const cards = status === 'ACTIVE'
