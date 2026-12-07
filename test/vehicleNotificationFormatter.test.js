@@ -6,6 +6,15 @@ const {
   buildVehicleEmbeds,
 } = require('../src/notifications/vehicleNotificationFormatter');
 
+test('Boise Camry matches put recent arrivals first, even across page boundaries', () => {
+  const camry = { yard_name: 'BOISE', vehicle_make: 'TOYOTA', vehicle_model: 'CAMRY', vehicle_status: 'ACTIVE' };
+  const cars = Array.from({ length: 25 }, () => ({ ...camry, vehicle_year: 1991, first_seen: '2026-09-17' }));
+  cars.push({ ...camry, vehicle_year: 1998, first_seen: '2026-11-25' });
+  const [first, second] = buildVehicleEmbeds(cars, 'Camry', 'ACTIVE');
+  assert.match(first.data.description, /^• `1998`/);
+  assert.match(second.data.description, /^• `1991`/);
+});
+
 test('row badges omit missing rows but preserve zero', () => {
   for (const row of [null, undefined, ' ', 0]) {
     const [card] = buildVehicleEmbeds([{vehicle_year: 2008, vehicle_make:'BMW', vehicle_model:'328I', row_number:row}], 'Matches');
