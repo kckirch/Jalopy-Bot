@@ -417,7 +417,7 @@ return only the request ID. Reservation keys are consumed by the website
 server and never returned to the visitor.
 
 Rolling 24-hour limits: 20 total new requests and 60 total upload reservations,
-with 4 and 9 respectively for each anonymous pseudonym. Retries for the same
+with 10 and 9 respectively for each anonymous pseudonym. Retries for the same
 listing do not spend a request slot; attempted reservations keep their quota
 charge even when released. A reservation is bound to the allocating pseudonym
 for anonymous commit/release, with a 24-hour recovery window. If the website

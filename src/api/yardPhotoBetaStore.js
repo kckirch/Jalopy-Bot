@@ -138,7 +138,7 @@ function createRequest(db, listing, client, get) {
 function requestLimit(db, client, now) {
   db.prepare('DELETE FROM yard_photo_request_budget WHERE observed_at <= ?').run(now - 86_400_000);
   if (!client) return false;
-  return db.prepare('SELECT COUNT(*) AS n FROM yard_photo_request_budget WHERE client = ?').get(client).n >= 4;
+  return db.prepare('SELECT COUNT(*) AS n FROM yard_photo_request_budget WHERE client = ?').get(client).n >= 10;
 }
 
 function uploadLimit(db, client, now) {
