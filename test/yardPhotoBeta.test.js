@@ -347,15 +347,15 @@ test('atomic request quotas count only new distinct listings and cover multiple 
   addVehicles(db);
   const anon = submission(call);
   const create = (client, vehicleId) => submission(call, client)('', { ...identity, vehicleId });
-  const batch = await Promise.all([4, 5, 6, 7, 8].map((vehicleId) => anon('', { ...identity, vehicleId })));
-  assert.deepEqual(batch.map((res) => res.status).sort(), [201, 201, 201, 201, 429]);
+  const batch = await Promise.all(Array.from({ length: 11 }, (_, index) => index + 4).map((vehicleId) => anon('', { ...identity, vehicleId })));
+  assert.deepEqual(batch.map((res) => res.status).sort(), [...Array(10).fill(201), 429]);
   const accepted = batch.findIndex((response) => response.status === 201) + 4;
   assert.equal((await anon('', { ...identity, vehicleId: accepted })).status, 200);
 
   photoDb.exec('UPDATE yard_photo_request_budget SET observed_at = 0');
   const refused = batch.findIndex((response) => response.status === 429) + 4;
   assert.equal((await anon('', { ...identity, vehicleId: refused })).status, 201);
-  for (let vehicleId = 9; vehicleId <= 23; vehicleId++) {
+  for (let vehicleId = 15; vehicleId <= 23; vehicleId++) {
     assert.equal((await create(vehicleId.toString(16).padStart(64, '0'), vehicleId)).status, 201);
   }
   assert.equal((await create('c'.repeat(64), 24)).status, 429);
