@@ -232,10 +232,10 @@ test('Discord sends two private metadata notices total, despite request/commit r
   assert.deepEqual(discord.posts.map(({ route }) => route), [
     `/channels/${discord.requested}/messages`, `/channels/${discord.submitted}/messages`,
   ]);
-  const link = `<https://jalopybot.com/yard-photo-beta?requestId=${id}>`;
+  const link = `<https://www.jalopybot.com/yard-photo-beta?requestId=${id}>`;
   assert.deepEqual(discord.posts.map(({ payload }) => payload), [
-    { content: `New yard photo request · ${id}\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
-    { content: `Yard photo ready for private review · ${id}\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
+    { content: `New yard photo request\n2003 VW GOLF · Nampa · Row 35 · Listing #2\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
+    { content: `Yard photo ready for private review\n2003 VW GOLF · Nampa · Row 35 · Listing #2\n<https://www.jalopybot.com/yard-photo-beta/moderate>`, allowed_mentions: { parse: [] }, flags: 4 },
   ]);
   assert.equal(outcome(photoDb, 'requested'), 'sent');
   assert.equal(outcome(photoDb, 'submitted'), 'sent');
