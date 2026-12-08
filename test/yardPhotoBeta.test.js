@@ -9,6 +9,7 @@ const { createInventoryApiRequestHandler } = require('../src/api/inventoryApiRou
 const { openYardPhotoBeta } = require('../src/api/yardPhotoBetaRuntime');
 const { createYardPhotoBetaRouter } = require('../src/api/yardPhotoBetaRouter');
 const { createYardPhotoBetaStore } = require('../src/api/yardPhotoBetaStore');
+const { createYardPhotoDiscordNotifier } = require('../src/api/yardPhotoDiscord');
 
 // Fake IDs with Discord's expected numeric shape; no real account identifiers.
 const owner = '1'.repeat(18);
@@ -27,7 +28,7 @@ function createInventoryDb() {
   return db;
 }
 
-async function fixture(t, enabled = true) {
+async function fixture(t, enabled = true, discord) {
   const db = createInventoryDb();
   const photoDb = new DatabaseSync(':memory:');
   const inventoryDb = {
@@ -39,9 +40,9 @@ async function fixture(t, enabled = true) {
       }
     },
   };
-  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({
-    key, store: createYardPhotoBetaStore(photoDb, owner), inventoryDb,
-  });
+  const store = createYardPhotoBetaStore(photoDb, owner);
+  const notify = discord && createYardPhotoDiscordNotifier({ store, owner, ...discord });
+  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({ key, store, inventoryDb, notify });
   const server = http.createServer(createInventoryApiRequestHandler({
     db: inventoryDb, allowedOrigins: ['*'], apiKey, yardPhotoBeta,
   }));
@@ -60,7 +61,7 @@ async function fixture(t, enabled = true) {
       ...options,
     }
   );
-  return { db, call };
+  return { db, photoDb, call };
 }
 
 test('private route is disabled by default; public key/origin does not reach beta', async (t) => {
@@ -161,4 +162,115 @@ test('enabled runtime needs separate key and file; persisted owner cannot change
   assert.equal(fs.statSync(configured.YARD_PHOTO_BETA_DB_PATH).mode & 0o777, 0o600);
   assert.throws(() => runtime({ ...configured, YARD_PHOTO_BETA_OWNER_DISCORD_ID: '2'.repeat(18) }), /different owner/);
   runtime(configured).close();
+});
+
+function discordFixture({ drift, postResult, configuration } = {}) {
+  const guild = '3'.repeat(18);
+  const category = '4'.repeat(18);
+  const requested = '5'.repeat(18);
+  const submitted = '6'.repeat(18);
+  const bot = '7'.repeat(18);
+  const env = {
+    YARD_PHOTO_BETA_DISCORD_ENABLED: 'true',
+    YARD_PHOTO_BETA_DISCORD_GUILD_ID: guild,
+    YARD_PHOTO_BETA_DISCORD_CATEGORY_ID: category,
+    YARD_PHOTO_BETA_DISCORD_REQUEST_CHANNEL_ID: requested,
+    YARD_PHOTO_BETA_DISCORD_FULFILLMENT_CHANNEL_ID: submitted,
+    YARD_PHOTO_BETA_DISCORD_BOT_USER_ID: bot,
+    TOKEN: 'fixture-only',
+    ...configuration,
+  };
+  const permission_overwrites = [
+    { id: guild, type: 0, allow: '0', deny: '1049600' },
+    { id: bot, type: 1, allow: '1133584', deny: '0' },
+  ];
+  const channel = (id, type, parent_id = null) => ({ id, guild_id: guild, type, parent_id, permission_overwrites });
+  const routes = {
+    '/users/@me': { id: bot, bot: true },
+    [`/guilds/${guild}`]: { id: guild, owner_id: owner },
+    [`/channels/${category}`]: channel(category, 4),
+    [`/channels/${requested}`]: channel(requested, 0, category),
+    [`/channels/${submitted}`]: channel(submitted, 0, category),
+  };
+  const posts = [];
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin, 'https://discord.com');
+    assert.equal(options.headers.Authorization, 'Bot fixture-only');
+    assert.equal(options.redirect, 'error');
+    const route = parsed.pathname.replace(/^\/api\/v10/, '');
+    calls.push(route);
+    if (options.method === 'POST') {
+      posts.push({ route, payload: JSON.parse(options.body) });
+      return postResult ? postResult() : new Response('{}', { status: 201 });
+    }
+    const result = routes[route];
+    return Response.json(drift ? drift(route, result) : result);
+  };
+  return { env, fetcher, calls, posts, requested, submitted };
+}
+
+function outcome(db, event) {
+  return db.prepare('SELECT outcome FROM yard_photo_notifications WHERE event = ?').get(event).outcome;
+}
+
+test('Discord sends two private metadata notices total, despite request/commit retries', async (t) => {
+  const discord = discordFixture();
+  const { call, photoDb } = await fixture(t, true, discord);
+  const [first, retry] = await Promise.all([call('', identity), call('', identity)]);
+  assert.deepEqual([first.status, retry.status].sort(), [200, 201]);
+  const { request: { id } } = await first.json();
+  for (let index = 0; index < 2; index++) {
+    const { photo } = await (await call(`/${id}/photos`, {})).json();
+    const filename = `/${id}/photos/${photo.id}/commit`;
+    for (let repeat = 0; repeat < 2; repeat++) {
+      assert.equal((await call(filename, { contentType: 'image/png', bytes: 30 })).status, 200);
+    }
+  }
+  assert.deepEqual(discord.posts.map(({ route }) => route), [
+    `/channels/${discord.requested}/messages`, `/channels/${discord.submitted}/messages`,
+  ]);
+  const link = `<https://jalopybot.com/yard-photo-beta?requestId=${id}>`;
+  assert.deepEqual(discord.posts.map(({ payload }) => payload), [
+    { content: `New yard photo request · ${id}\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
+    { content: `Yard photo ready for private review · ${id}\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
+  ]);
+  assert.equal(outcome(photoDb, 'requested'), 'sent');
+  assert.equal(outcome(photoDb, 'submitted'), 'sent');
+});
+
+test('Discord is off by default and fails closed if API reports any permission or identity drift', async (t) => {
+  const inactive = discordFixture({ configuration: { YARD_PHOTO_BETA_DISCORD_ENABLED: undefined } });
+  const off = await fixture(t, true, inactive);
+  assert.equal((await off.call('', identity)).status, 201);
+  assert.deepEqual(inactive.calls, []);
+  assert.equal(outcome(off.photoDb, 'requested'), 'pending');
+
+  const variants = [
+    (route, value) => route.startsWith('/channels/') && value.type === 0 ? { ...value, parent_id: null } : value,
+    (route, value) => route.startsWith('/channels/') && value.type === 4 ?
+      { ...value, permission_overwrites: [...value.permission_overwrites, { id: '9'.repeat(18), type: 0 }] } : value,
+    (route, value) => route === '/users/@me' ? { ...value, id: '8'.repeat(18) } : value,
+    (route, value) => route.startsWith('/guilds/') ? { ...value, owner_id: '8'.repeat(18) } : value,
+  ];
+  for (const drift of variants) {
+    const discord = discordFixture({ drift });
+    const { call, photoDb } = await fixture(t, true, discord);
+    assert.equal((await call('', identity)).status, 201);
+    assert.deepEqual(discord.posts, []);
+    assert.equal(outcome(photoDb, 'requested'), 'skipped_unverified');
+  }
+});
+
+test('ambiguous Discord POST is recorded and retries cannot duplicate the notice or request', async (t) => {
+  const discord = discordFixture({ postResult() { throw new Error('socket closed'); } });
+  const { call, photoDb } = await fixture(t, true, discord);
+  const initial = await call('', identity);
+  assert.equal(initial.status, 201);
+  const retry = await call('', identity);
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await initial.json(), await retry.json());
+  assert.equal(discord.posts.length, 1);
+  assert.equal(outcome(photoDb, 'requested'), 'uncertain');
 });

@@ -378,3 +378,19 @@ Use a private runtime directory; switching owner requires a new database.
 Inventory upstream does not supply VIN or stock ID; this binds the request to
 the exact reported inventory row and first-seen timestamp, not a guaranteed
 physical vehicle if the yard silently replaces it with an identical listing.
+
+Discord notices are separately off by default. Enable only for the intended
+guild's verified private category and two text channels by setting the five
+`YARD_PHOTO_BETA_DISCORD_*` IDs and enabling
+`YARD_PHOTO_BETA_DISCORD_ENABLED=true`. Before each send, the API verifies the
+configured owner and bot, category/child linkage, and the exact two private
+overwrites: everyone denied View Channel/Connect, and only this bot granted
+View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
+Message History. Discord guild owners/administrators inherently bypass these
+overwrites. Notices contain only the request ID and authenticated site link,
+never images, listing details, signed URLs, or mentions.
+
+A request and its first submitted photo each have one notification record in
+the private DB. Success, rejection, unavailable destination and ambiguous
+delivery are persisted. It does not replay uncertain sends (or sends in
+progress when the process quits); this avoids duplicate notifications.

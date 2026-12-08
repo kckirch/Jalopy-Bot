@@ -63,7 +63,7 @@ function findListing(db, { vehicleId, yardId, firstSeen }) {
       AND vehicle_status IN ('NEW','ACTIVE')`, [vehicleId, yardId, firstSeen]);
 }
 
-async function create({ store, lookup, request, response }) {
+async function create({ store, lookup, notify, request, response }) {
   const body = await readObject(request);
   if (!hasFields(body, ['vehicleId', 'yardId', 'firstSeen']) || !validIdentity(body)) {
     return error(response, 400, 'Invalid listing identity');
@@ -72,10 +72,11 @@ async function create({ store, lookup, request, response }) {
   if (!listing) return error(response, 409, 'This listing is no longer active');
   const result = store.create(listing);
   if (result.limited) return error(response, 429, 'Beta request limit reached');
+  await notify(result.request.id, 'requested');
   return send(response, result.created ? 201 : 200, { request: result.request });
 }
 
-async function photoAction({ store, lookup, current, photoId, request, response }) {
+async function photoAction({ store, lookup, notify, current, photoId, request, response }) {
   const body = await readObject(request);
   if (!body) return error(response, 400, 'Invalid photo input');
   const { contentType, bytes } = body;
@@ -91,7 +92,9 @@ async function photoAction({ store, lookup, current, photoId, request, response 
     return photo ? send(response, 201, { photo }) : error(response, 409, 'Request closed or photo limit reached');
   }
   const updated = store.commit(current.id, photoId, body);
-  return updated ? send(response, 200, { request: updated }) : error(response, 409, 'Photo reservation is unavailable');
+  if (!updated) return error(response, 409, 'Photo reservation is unavailable');
+  await notify(updated.id, 'submitted');
+  return send(response, 200, { request: updated });
 }
 
 async function review({ store, current, request, response }) {
@@ -103,10 +106,10 @@ async function review({ store, current, request, response }) {
   return updated ? send(response, 200, { request: updated }) : error(response, 409, 'No submitted photo to review or request already reviewed');
 }
 
-async function route({ pathname, request, response, store, lookup }) {
+async function route({ pathname, request, response, store, lookup, notify }) {
   if (pathname === REQUESTS) {
     if (request.method === 'GET') return send(response, 200, { requests: store.list() });
-    if (request.method === 'POST') return create({ store, lookup, request, response });
+    if (request.method === 'POST') return create({ store, lookup, notify, request, response });
   }
 
   const match = pathname.startsWith(REQUESTS) && ACTION.exec(pathname.slice(REQUESTS.length));
@@ -116,7 +119,7 @@ async function route({ pathname, request, response, store, lookup }) {
   const current = store.get(id);
   if (!current) return error(response, 404, 'Not found');
   if (request.method === 'GET' && !action) return send(response, 200, { request: current });
-  if (action === 'photos') return dispatchPhotos({ store, lookup, current, photoId, commit, request, response });
+  if (action === 'photos') return dispatchPhotos({ store, lookup, notify, current, photoId, commit, request, response });
   if (request.method === 'POST' && action === 'review') {
     return review({ store, current, request, response });
   }
@@ -133,12 +136,12 @@ function dispatchPhotos(context) {
   return error(response, 405, 'Method not allowed');
 }
 
-function createYardPhotoBetaRouter({ key, store, inventoryDb }) {
+function createYardPhotoBetaRouter({ key, store, inventoryDb, notify = async () => {} }) {
   const keyBytes = Buffer.from(key);
   const lookup = (listing) => findListing(inventoryDb, listing);
   return (request, response, pathname) => {
     if (!authorized(request, keyBytes)) return error(response, 404, 'Not found');
-    return route({ pathname, request, response, store, lookup }).catch((cause) => {
+    return route({ pathname, request, response, store, lookup, notify }).catch((cause) => {
       console.error('[yard-photo-beta] request failed:', summarizeError(cause));
       return error(response, 500, 'Request failed');
     });

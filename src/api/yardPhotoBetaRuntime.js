@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createYardPhotoBetaRouter } = require('./yardPhotoBetaRouter');
 const { createYardPhotoBetaStore } = require('./yardPhotoBetaStore');
+const { createYardPhotoDiscordNotifier } = require('./yardPhotoDiscord');
 
 function openPrivateFile(dbPath, vehicleDbPath) {
   const inventory = fs.statSync(vehicleDbPath);
@@ -32,7 +33,7 @@ function openYardPhotoBeta({ inventoryDb, vehicleDbPath, apiKey, env = process.e
   try {
     const store = createYardPhotoBetaStore(database, owner);
     return {
-      router: createYardPhotoBetaRouter({ key, store, inventoryDb }),
+      router: createYardPhotoBetaRouter({ key, store, inventoryDb, notify: createYardPhotoDiscordNotifier({ env, owner, store }) }),
       close: () => database.close(),
     };
   } catch (error) {

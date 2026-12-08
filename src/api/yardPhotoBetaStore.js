@@ -22,6 +22,24 @@ const schema = `
     bytes INTEGER
   );
   CREATE INDEX IF NOT EXISTS idx_yard_photos_request ON yard_photos(request_id);
+  CREATE TABLE IF NOT EXISTS yard_photo_notifications (
+    request_id TEXT NOT NULL REFERENCES yard_photo_requests(id),
+    event TEXT NOT NULL CHECK (event IN ('requested','submitted')),
+    outcome TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(request_id, event)
+  );
+  CREATE TRIGGER IF NOT EXISTS yard_photo_notify_requested
+  AFTER INSERT ON yard_photo_requests
+  BEGIN
+    INSERT INTO yard_photo_notifications(request_id, event, outcome) VALUES (NEW.id, 'requested', 'pending');
+  END;
+  CREATE TRIGGER IF NOT EXISTS yard_photo_notify_submitted
+  AFTER UPDATE OF status ON yard_photo_requests
+  WHEN OLD.status = 'requested' AND NEW.status = 'submitted'
+  BEGIN
+    INSERT INTO yard_photo_notifications(request_id, event, outcome) VALUES (NEW.id, 'submitted', 'pending');
+  END;
 `;
 
 function createYardPhotoBetaStore(db, owner) {
@@ -53,6 +71,10 @@ function createYardPhotoBetaStore(db, owner) {
     release: (requestId, id) => db.prepare(`DELETE FROM yard_photos
       WHERE request_id = ? AND id = ? AND content_type IS NULL`).run(requestId, id).changes !== 0,
     commit: (id, photoId, upload) => commitPhoto(db, id, photoId, upload, get),
+    claimNotification: (id, event) => db.prepare(`UPDATE yard_photo_notifications SET outcome = 'sending',
+      updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'pending'`).run(id, event).changes !== 0,
+    finishNotification: (id, event, outcome) => db.prepare(`UPDATE yard_photo_notifications SET outcome = ?,
+      updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'sending'`).run(outcome, id, event),
     review: (id, decision) => reviewRequest(db, id, decision, get),
   };
 }
