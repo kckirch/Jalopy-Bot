@@ -27,7 +27,7 @@ function createCompactInventoryFeed(db) {
         version: 1,
         rows: rows.map((row) => FIELDS.map((field) => row[field])),
       }));
-      const etag = `"${createHash('sha256').update(bytes).digest('hex')}"`;
+      const etag = `W/"${createHash('sha256').update(bytes).digest('hex')}"`;
       return { version, bytes, etag };
     })();
     pending = { version, promise };

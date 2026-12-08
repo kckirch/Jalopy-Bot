@@ -208,6 +208,14 @@ function createInventoryApiRequestHandler({
   yardPhotoBeta,
 }) {
   let getCompactFeed;
+  const serveSnapshot = (request, response, url, corsHeaders) => {
+    if (url.searchParams.get('format') === 'rows-v1') {
+      getCompactFeed ||= createCompactInventoryFeed(db);
+      return sendCompactFeed(request, response, corsHeaders, getCompactFeed);
+    }
+    return sendVehicleDbFile(request, response, corsHeaders, dbCacheSeconds, snapshotProvider);
+  };
+
   const handlePublic = (request, response, url) => {
     const origin = request.headers.origin || '';
     const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
@@ -244,18 +252,7 @@ function createInventoryApiRequestHandler({
         writeJson(response, 401, { error: 'Unauthorized' }, corsHeaders);
         return;
       }
-      if (url.searchParams.get('format') === 'rows-v1') {
-        getCompactFeed ||= createCompactInventoryFeed(db);
-        sendCompactFeed(request, response, corsHeaders, getCompactFeed);
-        return;
-      }
-      sendVehicleDbFile(
-        request,
-        response,
-        corsHeaders,
-        dbCacheSeconds,
-        snapshotProvider
-      );
+      serveSnapshot(request, response, url, corsHeaders);
       return;
     }
 
