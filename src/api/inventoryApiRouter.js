@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { pipeline } = require('node:stream/promises');
 const { summarizeError } = require('../utils/errorSummary');
+const { createCompactInventoryFeed, MEDIA_TYPE } = require('./compactInventoryFeed');
 const { buildVehicleQuery } = require('./inventoryApiQuery');
 const { isYardPhotoBetaPath } = require('./yardPhotoBetaRouter');
 
@@ -155,6 +156,26 @@ async function sendVehicleDbFile(
   }
 }
 
+async function sendCompactFeed(request, response, corsHeaders, getFeed) {
+  const headers = { ...corsHeaders, 'Cache-Control': 'private, no-store' };
+  try {
+    const { bytes, etag } = await getFeed();
+    const candidates = String(request.headers['if-none-match'] || '').split(',').map((item) => item.trim());
+    if (candidates.includes('*') || candidates.includes(etag)) {
+      response.writeHead(304, { ...headers, ETag: etag });
+      response.end();
+      return;
+    }
+    response.writeHead(200, {
+      ...headers, ETag: etag, 'Content-Type': MEDIA_TYPE, 'Content-Length': bytes.length,
+    });
+    response.end(request.method === 'HEAD' ? undefined : bytes);
+  } catch (error) {
+    console.error('[inventory-api] compact inventory unavailable:', summarizeError(error));
+    writeJson(response, 500, { error: 'Compact inventory unavailable' }, headers);
+  }
+}
+
 function sendVehicleQuery(response, corsHeaders, db, searchParams) {
   const { sql, params, limit } = buildVehicleQuery(searchParams);
   db.all(sql, params, (error, rows) => {
@@ -186,6 +207,7 @@ function createInventoryApiRequestHandler({
   snapshotProvider,
   yardPhotoBeta,
 }) {
+  let getCompactFeed;
   const handlePublic = (request, response, url) => {
     const origin = request.headers.origin || '';
     const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
@@ -220,6 +242,11 @@ function createInventoryApiRequestHandler({
     ) {
       if (!isAuthorized(request, apiKey)) {
         writeJson(response, 401, { error: 'Unauthorized' }, corsHeaders);
+        return;
+      }
+      if (url.searchParams.get('format') === 'rows-v1') {
+        getCompactFeed ||= createCompactInventoryFeed(db);
+        sendCompactFeed(request, response, corsHeaders, getCompactFeed);
         return;
       }
       sendVehicleDbFile(
