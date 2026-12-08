@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const { pipeline } = require('node:stream/promises');
 const { summarizeError } = require('../utils/errorSummary');
 const { buildVehicleQuery } = require('./inventoryApiQuery');
+const { isYardPhotoBetaPath } = require('./yardPhotoBetaRouter');
 
 function buildCorsHeaders(origin, allowedOrigins) {
   const headers = {
@@ -183,8 +184,9 @@ function createInventoryApiRequestHandler({
   db,
   dbCacheSeconds,
   snapshotProvider,
+  yardPhotoBeta,
 }) {
-  return (request, response) => {
+  const handlePublic = (request, response, url) => {
     const origin = request.headers.origin || '';
     const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
 
@@ -194,7 +196,6 @@ function createInventoryApiRequestHandler({
       return;
     }
 
-    const url = parseRequestUrl(request.url);
     if (!url) {
       writeJson(response, 400, { error: 'Bad request' }, corsHeaders);
       return;
@@ -241,6 +242,15 @@ function createInventoryApiRequestHandler({
     }
 
     writeJson(response, 404, { error: 'Not found' }, corsHeaders);
+  };
+
+  return (request, response) => {
+    const url = parseRequestUrl(request.url);
+    if (url && isYardPhotoBetaPath(url.pathname)) {
+      if (yardPhotoBeta) return yardPhotoBeta(request, response, url.pathname);
+      return writeJson(response, 404, { error: 'Not found' }, { 'Cache-Control': 'private, no-store' });
+    }
+    return handlePublic(request, response, url);
   };
 }
 

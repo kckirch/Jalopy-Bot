@@ -350,3 +350,31 @@ Supported query params:
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 
 JalopyBot is available under the [ISC License](LICENSE).
+
+### Private yard-photo beta
+
+Disabled by default and never part of the public inventory snapshot. The
+website server must authenticate the configured Discord owner before invoking
+`/api/private/yard-photo-beta/requests` and its descendants. The website server
+uses a separate `X-Yard-Photo-Beta-Key` (at least 32 characters; use a generated
+secret), never the inventory key or a browser token. Configure an absolute
+`YARD_PHOTO_BETA_DB_PATH` for a separate owner-only SQLite file and
+`YARD_PHOTO_BETA_OWNER_DISCORD_ID` before enabling `YARD_PHOTO_BETA_ENABLED=true`.
+Use a private runtime directory; switching owner requires a new database.
+
+- `POST /requests` takes `{vehicleId, yardId, firstSeen}` directly from the
+  inventory row and creates at most one request per active listing identity.
+- `GET /requests` and `GET /requests/:id` return private review records.
+- `POST /requests/:id/photos` with `{}` reserves one of three opaque keys.
+  The website validates, stores the upload privately and commits that same
+  reservation at `POST /requests/:id/photos/:photoId/commit` with
+  `{contentType, bytes}`. Allowed: JPEG, PNG, WebP, up to 5 MiB. Neither endpoint
+  accepts an arbitrary image URL or object key. After a failed upload and
+  confirmed private object cleanup, `DELETE /requests/:id/photos/:photoId`
+  releases the pending reservation, never a committed image.
+- `POST /requests/:id/review` takes `{decision: "approve" | "reject"}`.
+  Approval never publishes an image. Public inventory routes cannot retrieve it.
+
+Inventory upstream does not supply VIN or stock ID; this binds the request to
+the exact reported inventory row and first-seen timestamp, not a guaranteed
+physical vehicle if the yard silently replaces it with an identical listing.

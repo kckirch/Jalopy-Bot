@@ -1,0 +1,164 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { createInventoryApiRequestHandler } = require('../src/api/inventoryApiRouter');
+const { openYardPhotoBeta } = require('../src/api/yardPhotoBetaRuntime');
+const { createYardPhotoBetaRouter } = require('../src/api/yardPhotoBetaRouter');
+const { createYardPhotoBetaStore } = require('../src/api/yardPhotoBetaStore');
+
+// Fake IDs with Discord's expected numeric shape; no real account identifiers.
+const owner = '1'.repeat(18);
+const apiKey = 'public-inventory-key';
+const key = 'only-available-to-the-authenticated-site-server';
+const base = '/api/private/yard-photo-beta/requests';
+const identity = { vehicleId: 2, yardId: 4, firstSeen: '2026-12-08 04:03:02' };
+
+function createInventoryDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE vehicles (id INTEGER PRIMARY KEY, yard_id INTEGER, first_seen TEXT,
+    yard_name TEXT, vehicle_year INTEGER, vehicle_make TEXT, vehicle_model TEXT,
+    row_number INTEGER, vehicle_status TEXT);
+    INSERT INTO vehicles VALUES (2,4,'2026-12-08 04:03:02','Nampa',2003,'VW','GOLF',35,'NEW'),
+      (3,4,'2026-12-08 04:03:02','Nampa',2003,'VW','GOLF',35,'INACTIVE');`);
+  return db;
+}
+
+async function fixture(t, enabled = true) {
+  const db = createInventoryDb();
+  const photoDb = new DatabaseSync(':memory:');
+  const inventoryDb = {
+    get(sql, args, callback) {
+      try {
+        callback(null, db.prepare(sql).get(...args));
+      } catch (error) {
+        callback(error);
+      }
+    },
+  };
+  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({
+    key, store: createYardPhotoBetaStore(photoDb, owner), inventoryDb,
+  });
+  const server = http.createServer(createInventoryApiRequestHandler({
+    db: inventoryDb, allowedOrigins: ['*'], apiKey, yardPhotoBeta,
+  }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.close();
+    db.close();
+    photoDb.close();
+  });
+  const call = (suffix = '', body, options = {}) => fetch(
+    `http://127.0.0.1:${server.address().port}${base}${suffix}`,
+    {
+      method: body === undefined ? 'GET' : 'POST',
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': key },
+      ...options,
+    }
+  );
+  return { db, call };
+}
+
+test('private route is disabled by default; public key/origin does not reach beta', async (t) => {
+  const off = await fixture(t, false);
+  const on = await fixture(t);
+  for (const response of [
+    await off.call(),
+    await on.call('', undefined, { headers: { 'X-API-Key': apiKey, Origin: 'https://example.com' } }),
+    await on.call('', undefined, { method: 'OPTIONS', headers: { Origin: 'https://example.com' } }),
+  ]) {
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  }
+  const response = await on.call();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { requests: [] });
+});
+
+test('exact active inventory tuple; duplicate create preserves one private request', async (t) => {
+  const { call } = await fixture(t);
+  for (const listing of [
+    { ...identity, yardId: 5 }, { ...identity, vehicleId: 3 }, { ...identity, firstSeen: '2026-12-08 00:00:00' },
+  ]) assert.equal((await call('', listing)).status, 409);
+  assert.equal((await call('', { ...identity, userId: owner })).status, 400);
+  assert.equal((await call('', { ...identity, vehicleId: '2' })).status, 400);
+  assert.equal((await call('', { ...identity, firstSeen: 'x'.repeat(3000) })).status, 400);
+  const first = await call('', identity);
+  assert.equal(first.status, 201);
+  const { request } = await first.json();
+  assert.deepEqual(request.listing, { ...identity, yardName: 'Nampa', year: 2003, make: 'VW', model: 'GOLF', rowNumber: 35 });
+  const repeat = await call('', identity);
+  assert.equal(repeat.status, 200);
+  assert.deepEqual(await repeat.json(), { request });
+  assert.deepEqual(await (await call()).json(), { requests: [request] });
+});
+
+test('upload requires allocated key owner-side; commit bounds and private review are enforced', async (t) => {
+  const { call } = await fixture(t);
+  const { request: { id } } = await (await call('', identity)).json();
+  const record = `/${id}`;
+  assert.equal((await call(`${record}/review`, { decision: 'approve' })).status, 409);
+  const first = await call(`${record}/photos`, {});
+  assert.equal(first.status, 201);
+  const { photo } = await first.json();
+  const commit = `${record}/photos/${photo.id}/commit`;
+  assert.equal(photo.key, `yard-photo-beta/${id}/${photo.id}`);
+  assert.deepEqual((await (await call(record)).json()).request.photos, []);
+  assert.equal((await call(`${record}/photos`, { url: 'client-input' })).status, 400);
+  const unused = (await (await call(`${record}/photos`, {})).json()).photo;
+  assert.equal((await call(`${record}/photos/${unused.id}`, undefined, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`${record}/photos`, {})).status, 201);
+  assert.equal((await call(`${record}/photos`, {})).status, 201);
+  assert.equal((await call(`${record}/photos`, {})).status, 409);
+  const upload = { contentType: 'image/png', bytes: 30 };
+  assert.equal((await call(commit, { ...upload, key: 'client-input' })).status, 400);
+  assert.equal((await call(commit, { ...upload, contentType: 'image/svg+xml' })).status, 400);
+  assert.equal((await call(commit, { ...upload, bytes: 5 * 1024 * 1024 + 1 })).status, 400);
+  const saved = await call(commit, upload);
+  assert.equal(saved.status, 200);
+  const { request } = await saved.json();
+  assert.deepEqual(request.photos, [{ ...photo, ...upload }]);
+  assert.equal(request.status, 'submitted');
+  assert.equal((await call(`${record}/photos/${photo.id}`, undefined, { method: 'DELETE' })).status, 409);
+  const approval = await call(`${record}/review`, { decision: 'approve' });
+  assert.equal((await approval.json()).request.status, 'approved');
+  assert.equal((await call(commit, upload)).status, 200);
+  assert.equal((await call(commit, { ...upload, bytes: 31 })).status, 409);
+  assert.equal((await call(`${record}/review`, { decision: 'reject' })).status, 409);
+});
+
+test('inactive row blocks upload even when allocated before inventory changed', async (t) => {
+  const { db, call } = await fixture(t);
+  const { request: { id } } = await (await call('', identity)).json();
+  const { photo } = await (await call(`/${id}/photos`, {})).json();
+  db.exec("UPDATE vehicles SET vehicle_status = 'INACTIVE' WHERE id = 2");
+  assert.equal((await call(`/${id}/photos`, {})).status, 409);
+  assert.equal((await call(`/${id}/photos/${photo.id}/commit`, {contentType: 'image/png', bytes: 30})).status, 409);
+});
+
+test('enabled runtime needs separate key and file; persisted owner cannot change in place', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yard-photo-runtime-'));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const source = path.join(dir, 'inventory.sqlite');
+  fs.writeFileSync(source, '', { mode: 0o600 });
+  const configured = {
+    YARD_PHOTO_BETA_ENABLED: 'true',
+    YARD_PHOTO_BETA_KEY: key,
+    YARD_PHOTO_BETA_OWNER_DISCORD_ID: owner,
+    YARD_PHOTO_BETA_DB_PATH: path.join(dir, 'beta.sqlite'),
+  };
+  const runtime = (env, inventoryKey = apiKey) =>
+    openYardPhotoBeta({ inventoryDb: {}, vehicleDbPath: source, apiKey: inventoryKey, env });
+  assert.equal(runtime({}), null);
+  assert.throws(() => runtime(configured, key), /distinct key/);
+  assert.throws(() => runtime({ ...configured, YARD_PHOTO_BETA_DB_PATH: source }), /separate private/);
+  runtime(configured).close();
+  assert.equal(fs.statSync(configured.YARD_PHOTO_BETA_DB_PATH).mode & 0o777, 0o600);
+  assert.throws(() => runtime({ ...configured, YARD_PHOTO_BETA_OWNER_DISCORD_ID: '2'.repeat(18) }), /different owner/);
+  runtime(configured).close();
+});
