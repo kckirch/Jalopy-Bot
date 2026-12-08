@@ -55,6 +55,33 @@ function reviewedCard(message, requestId, outcome, count) {
   return { embeds, components, allowedMentions: { parse: [] } };
 }
 
+async function completeReview(interaction, fetcher, env, key, choice) {
+  let result;
+  try {
+    result = await saveReview(fetcher, env, key, choice, interaction.message.id);
+  } catch {
+    await interaction.editReply('Couldn’t confirm the decision. Open Review photos to check the current status before retrying.');
+    return;
+  }
+  if (!finalStatuses.has(result?.status) || !Number.isSafeInteger(result.photoCount)) {
+    await interaction.editReply(unavailable);
+    return;
+  }
+
+  const accepted = result.status === 'approved';
+  const outcome = accepted ? 'Accepted' : 'Rejected';
+  const matched = accepted === (choice.decision === 'approve');
+  const confirmation = !matched ? `Already ${outcome.toLowerCase()}. No change was made.` :
+    accepted ? 'Photos accepted. They remain private.' : 'Photos rejected.';
+  try {
+    await interaction.message.edit(reviewedCard(interaction.message, choice.requestId, outcome, result.photoCount));
+  } catch {
+    await interaction.editReply(`${confirmation} The Discord card couldn’t refresh. The website shows the saved decision.`);
+    return;
+  }
+  await interaction.editReply(confirmation);
+}
+
 function createYardPhotoReviewHandler({ env = process.env, fetcher = fetch } = {}) {
   return async (interaction) => {
     if (!interaction.isButton?.() || !interaction.customId?.startsWith(prefix)) return false;
@@ -80,30 +107,7 @@ function createYardPhotoReviewHandler({ env = process.env, fetcher = fetch } = {
       await interaction.editReply(forbidden);
       return true;
     }
-    let result;
-    try {
-      result = await saveReview(fetcher, env, key, choice, interaction.message.id);
-    } catch {
-      await interaction.editReply('Couldn’t confirm the decision. Open Review photos to check the current status before retrying.');
-      return true;
-    }
-    if (!finalStatuses.has(result?.status) || !Number.isSafeInteger(result.photoCount)) {
-      await interaction.editReply(unavailable);
-      return true;
-    }
-
-    const accepted = result.status === 'approved';
-    const outcome = accepted ? 'Accepted' : 'Rejected';
-    const matched = accepted === (choice.decision === 'approve');
-    const confirmation = !matched ? `Already ${outcome.toLowerCase()}. No change was made.` :
-      accepted ? 'Photos accepted. They remain private.' : 'Photos rejected.';
-    try {
-      await interaction.message.edit(reviewedCard(interaction.message, choice.requestId, outcome, result.photoCount));
-    } catch {
-      await interaction.editReply(`${confirmation} The Discord card couldn’t refresh. The website shows the saved decision.`);
-      return true;
-    }
-    await interaction.editReply(confirmation);
+    await completeReview(interaction, fetcher, env, key, choice);
     return true;
   };
 }
