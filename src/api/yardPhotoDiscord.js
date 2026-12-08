@@ -71,22 +71,32 @@ async function verifiedTarget(fetcher, config, target) {
   }
 }
 
-function message(id, event) {
-  const label = event === 'requested' ? 'New yard photo request' : 'Yard photo ready for private review';
-  const url = new URL('https://jalopybot.com/yard-photo-beta');
-  url.searchParams.set('requestId', id);
+function plain(value) {
+  return String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 90)
+    .replace(/[\\\x60*_~|<>]/g, (character) => '\\' + character);
+}
+
+function message({ id, listing }, event) {
+  const requested = event === 'requested';
+  const label = requested ? 'New yard photo request' : 'Yard photo ready for private review';
+  const url = new URL(requested ? '/yard-photo-beta' : '/yard-photo-beta/moderate', 'https://www.jalopybot.com');
+  if (requested) url.searchParams.set('requestId', id);
+  const vehicle = [listing.year, listing.make, listing.model].map(plain).filter(Boolean).join(' ');
+  const row = plain(listing.rowNumber);
+  const details = [vehicle, plain(listing.yardName), row ? 'Row ' + row : null,
+    'Listing #' + listing.vehicleId].filter(Boolean).join(' · ');
   return {
-    content: `${label} · ${id}\n<${url.href}>`,
+    content: [label, details, '<' + url.href + '>'].join('\n'),
     allowed_mentions: { parse: [] },
     flags: 4,
   };
 }
 
-async function deliver(fetcher, config, id, event) {
+async function deliver(fetcher, config, record, event) {
   const target = config[event];
   if (!(await verifiedTarget(fetcher, config, target))) return 'skipped_unverified';
   try {
-    const result = await discordRequest(fetcher, config, `/channels/${target}/messages`, message(id, event));
+    const result = await discordRequest(fetcher, config, `/channels/${target}/messages`, message(record, event));
     if (result.ok) return 'sent';
     return result.status >= 500 ? 'uncertain' : 'rejected';
   } catch {
@@ -99,8 +109,9 @@ function createYardPhotoDiscordNotifier({ env, owner, store, fetcher = fetch }) 
   if (!config) return undefined;
   return async (id, event) => {
     try {
-      if (!store.claimNotification(id, event)) return;
-      const outcome = await deliver(fetcher, config, id, event);
+      const record = store.get(id);
+      if (!record || !store.claimNotification(id, event)) return;
+      const outcome = await deliver(fetcher, config, record, event);
       store.finishNotification(id, event, outcome);
     } catch {
       // The request is already saved. Never send again on unrecorded/ambiguous outcomes.
