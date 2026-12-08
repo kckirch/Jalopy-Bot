@@ -1,3 +1,5 @@
+const { yardEmbedStyle } = require('../config/yards');
+
 const API = 'https://discord.com/api/v10';
 const ID = /^\d{17,20}$/;
 // @everyone: View Channel + Connect. Bot: those plus scoped Manage Channels and text delivery.
@@ -81,16 +83,20 @@ function message({ id, listing, photos }, event) {
   const url = new URL(requested ? '/yard-photo-beta' : '/yard-photo-beta/moderate', 'https://www.jalopybot.com');
   url.searchParams.set('requestId', id);
   const title = [listing.year, listing.make, listing.model].map(plain).filter(Boolean).join(' ').slice(0, 256);
+  const yard = yardEmbedStyle(listing.yardName);
+  const date = String(listing.firstSeen ?? '').replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z');
+  const seen = Math.floor(Date.parse(date) / 1000);
   const fields = [
-    { name: 'Yard', value: plain(listing.yardName) || 'Not listed', inline: true },
+    { name: 'Yard', value: plain(yard.name), inline: true },
     { name: 'Row', value: plain(listing.rowNumber) || 'Not listed', inline: true },
   ];
+  if (Number.isFinite(seen)) fields.push({ name: 'First seen', value: '<t:' + seen + ':d>', inline: true });
   if (!requested) fields.push({ name: 'Photos', value: String(photos.length), inline: true });
   return {
     embeds: [{
       author: { name: requested ? 'Yard photo request' : 'Yard photos ready for review' },
       title: title || 'Vehicle listing',
-      color: requested ? 0x5e8ee4 : 0x22a55b,
+      color: yard.color,
       fields,
       footer: { text: 'Listing #' + listing.vehicleId },
     }],

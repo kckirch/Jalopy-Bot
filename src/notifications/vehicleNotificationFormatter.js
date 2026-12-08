@@ -2,9 +2,7 @@ const crypto = require('node:crypto');
 const { EmbedBuilder } = require('discord.js');
 
 const { alertLabel } = require('../utils/alertLabel');
-const { YARDS } = require('../config/yards');
-const colors = { BOISE: 0x3498db, CALDWELL: 0x1abc9c, GARDENCITY: 0xe67e22,
-  NAMPA: 0x9b59b6, TRUSTYPICKAPART: 0xf1c40f, TWINFALLS: 0x5865f2 };
+const { yardEmbedStyle } = require('../config/yards');
 
 function vehicleHeading(vehicle) {
   const make = String(vehicle.vehicle_make);
@@ -43,8 +41,8 @@ function yardCards(vehicles, sessionID) {
     const line = dailyLine(vehicle, sessionID);
     const gap = sessionID && previousMake === vehicle.vehicle_make ? '\n' : '\n\n';
     if (yard !== previousYard || count === 25 || card.data.description.length + gap.length + line.length > 4096) {
-      const title = YARDS.find(y => y.databaseName === yard)?.displayName || yard;
-      card = new EmbedBuilder().setTitle(title).setColor(colors[yard] || 0x0099ff).setDescription(line);
+      const { name, color } = yardEmbedStyle(yard);
+      card = new EmbedBuilder().setTitle(name).setColor(color).setDescription(line);
       cards.push(card);
       count = 0;
     } else {

@@ -235,6 +235,7 @@ test('Discord sends two private metadata notices total, despite request/commit r
   const fields = [
     { name: 'Yard', value: 'Nampa', inline: true },
     { name: 'Row', value: '35', inline: true },
+    { name: 'First seen', value: '<t:1796702582:d>', inline: true },
   ];
   const [requestNotice, reviewNotice] = discord.posts.map(({ payload }) => payload);
   for (const payload of [requestNotice, reviewNotice]) {
@@ -242,6 +243,7 @@ test('Discord sends two private metadata notices total, despite request/commit r
     assert.equal(payload.attachments, undefined);
     assert.equal(payload.embeds.length, 1);
     assert.equal(payload.embeds[0].title, '2003 VW GOLF');
+    assert.equal(payload.embeds[0].color, 0x9b59b6);
     assert.equal(payload.embeds[0].footer.text, 'Listing #2');
     assert.equal(payload.embeds[0].image, undefined);
     assert.equal(payload.embeds[0].thumbnail, undefined);

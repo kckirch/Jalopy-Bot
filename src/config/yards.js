@@ -55,6 +55,21 @@ const YARDS = Object.freeze([
   }),
 ]);
 
+const YARD_EMBED_COLORS = Object.freeze({
+  BOISE: 0x3498db, CALDWELL: 0x1abc9c, GARDENCITY: 0xe67e22,
+  NAMPA: 0x9b59b6, TRUSTYPICKAPART: 0xf1c40f, TWINFALLS: 0x5865f2,
+});
+
+function yardEmbedStyle(yardName) {
+  const key = String(yardName ?? '').toUpperCase();
+  const yard = YARDS.find(entry => entry.databaseName === key);
+  return {
+    name: yard?.displayName || yardName || 'Unknown yard',
+    color: yard ? YARD_EMBED_COLORS[yard.databaseName] : 0x0099ff,
+  };
+}
+
 module.exports = {
   YARDS,
+  yardEmbedStyle,
 };
