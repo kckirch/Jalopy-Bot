@@ -1,0 +1,112 @@
+const API = 'https://discord.com/api/v10';
+const ID = /^\d{17,20}$/;
+// @everyone: View Channel + Connect. Bot: those plus scoped Manage Channels and text delivery.
+const EVERYONE_DENY = '1049600';
+const BOT_ALLOW = '1133584';
+
+function readConfig(env, owner) {
+  if (env.YARD_PHOTO_BETA_DISCORD_ENABLED !== 'true') return null;
+  const config = {
+    guild: env.YARD_PHOTO_BETA_DISCORD_GUILD_ID,
+    category: env.YARD_PHOTO_BETA_DISCORD_CATEGORY_ID,
+    requested: env.YARD_PHOTO_BETA_DISCORD_REQUEST_CHANNEL_ID,
+    submitted: env.YARD_PHOTO_BETA_DISCORD_FULFILLMENT_CHANNEL_ID,
+    bot: env.YARD_PHOTO_BETA_DISCORD_BOT_USER_ID,
+    owner,
+  };
+  if (!Object.values(config).every((id) => ID.test(id || '')) ||
+    new Set(Object.values(config)).size !== 6 || typeof env.TOKEN !== 'string' || !env.TOKEN.trim()) return null;
+  return { ...config, token: env.TOKEN };
+}
+
+function hasExactOverwrites(channel, { guild, bot }) {
+  const overwrites = channel.permission_overwrites;
+  if (!Array.isArray(overwrites) || overwrites.length !== 2) return false;
+  return overwrites.some((rule) =>
+    rule.id === guild && rule.type === 0 && rule.allow === '0' && rule.deny === EVERYONE_DENY) &&
+    overwrites.some((rule) =>
+      rule.id === bot && rule.type === 1 && rule.allow === BOT_ALLOW && rule.deny === '0');
+}
+
+function isExpectedChannel(channel, config, target) {
+  return channel?.id === target && channel.guild_id === config.guild &&
+    channel.type === 0 && channel.parent_id === config.category &&
+    hasExactOverwrites(channel, config);
+}
+
+function isExpectedCategory(category, config) {
+  return category?.id === config.category && category.guild_id === config.guild &&
+    category.type === 4 && hasExactOverwrites(category, config);
+}
+
+function discordRequest(fetcher, config, path, payload) {
+  return fetcher(`${API}${path}`, {
+    method: payload ? 'POST' : 'GET',
+    headers: { Authorization: `Bot ${config.token}`, 'Content-Type': 'application/json' },
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(1800),
+  });
+}
+
+async function getDiscord(fetcher, config, path) {
+  const result = await discordRequest(fetcher, config, path);
+  if (!result.ok) return null;
+  return result.json();
+}
+
+async function verifiedTarget(fetcher, config, target) {
+  try {
+    const [user, guild, category, channel] = await Promise.all([
+      getDiscord(fetcher, config, '/users/@me'),
+      getDiscord(fetcher, config, `/guilds/${config.guild}`),
+      getDiscord(fetcher, config, `/channels/${config.category}`),
+      getDiscord(fetcher, config, `/channels/${target}`),
+    ]);
+    return user?.id === config.bot && user.bot === true && guild?.id === config.guild &&
+      guild.owner_id === config.owner && isExpectedCategory(category, config) &&
+      isExpectedChannel(channel, config, target);
+  } catch {
+    return false;
+  }
+}
+
+function message(id, event) {
+  const label = event === 'requested' ? 'New yard photo request' : 'Yard photo ready for private review';
+  const url = new URL('https://jalopybot.com/yard-photo-beta');
+  url.searchParams.set('requestId', id);
+  return {
+    content: `${label} · ${id}\n<${url.href}>`,
+    allowed_mentions: { parse: [] },
+    flags: 4,
+  };
+}
+
+async function deliver(fetcher, config, id, event) {
+  const target = config[event];
+  if (!(await verifiedTarget(fetcher, config, target))) return 'skipped_unverified';
+  try {
+    const result = await discordRequest(fetcher, config, `/channels/${target}/messages`, message(id, event));
+    if (result.ok) return 'sent';
+    return result.status >= 500 ? 'uncertain' : 'rejected';
+  } catch {
+    return 'uncertain';
+  }
+}
+
+function createYardPhotoDiscordNotifier({ env, owner, store, fetcher = fetch }) {
+  const config = readConfig(env, owner);
+  if (!config) return undefined;
+  return async (id, event) => {
+    try {
+      if (!store.claimNotification(id, event)) return;
+      const outcome = await deliver(fetcher, config, id, event);
+      store.finishNotification(id, event, outcome);
+    } catch {
+      // The request is already saved. Never send again on unrecorded/ambiguous outcomes.
+      console.error('[yard-photo-beta] could not record Discord notification outcome');
+    }
+  };
+}
+
+module.exports = { createYardPhotoDiscordNotifier };

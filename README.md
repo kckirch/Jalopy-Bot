@@ -350,3 +350,83 @@ Supported query params:
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 
 JalopyBot is available under the [ISC License](LICENSE).
+
+### Private yard-photo beta
+
+Disabled by default and never part of the public inventory snapshot. The
+website server must authenticate the configured Discord owner before invoking
+`/api/private/yard-photo-beta/requests` and its descendants. The website server
+uses a separate `X-Yard-Photo-Beta-Key` (at least 32 characters; use a generated
+secret), never the inventory key or a browser token. Configure an absolute
+`YARD_PHOTO_BETA_DB_PATH` for a separate owner-only SQLite file and
+`YARD_PHOTO_BETA_OWNER_DISCORD_ID` before enabling `YARD_PHOTO_BETA_ENABLED=true`.
+Use a private runtime directory; switching owner requires a new database.
+
+- `POST /requests` takes `{vehicleId, yardId, firstSeen}` directly from the
+  inventory row and creates at most one request per active listing identity.
+- `GET /requests` and `GET /requests/:id` return private review records.
+- `POST /requests/:id/photos` with `{}` reserves one of three opaque keys.
+  The website validates, stores the upload privately and commits that same
+  reservation at `POST /requests/:id/photos/:photoId/commit` with
+  `{contentType, bytes}`. Allowed: JPEG, PNG, WebP, up to 5 MiB. Neither endpoint
+  accepts an arbitrary image URL or object key. After a failed upload and
+  confirmed private object cleanup, `DELETE /requests/:id/photos/:photoId`
+  releases the pending reservation, never a committed image.
+- `POST /requests/:id/review` takes `{decision: "approve" | "reject"}`.
+  Approval never publishes an image. Public inventory routes cannot retrieve it.
+
+Inventory upstream does not supply VIN or stock ID; this binds the request to
+the exact reported inventory row and first-seen timestamp, not a guaranteed
+physical vehicle if the yard silently replaces it with an identical listing.
+
+Discord notices are separately off by default. Enable only for the intended
+guild's verified private category and two text channels by setting the five
+`YARD_PHOTO_BETA_DISCORD_*` IDs and enabling
+`YARD_PHOTO_BETA_DISCORD_ENABLED=true`. Before each send, the API verifies the
+configured owner and bot, category/child linkage, and the exact two private
+overwrites: everyone denied View Channel/Connect, and only this bot granted
+View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
+Message History. Discord guild owners/administrators inherently bypass these
+overwrites. Notices contain only the request ID and authenticated site link,
+never images, listing details, signed URLs, or mentions.
+
+A request and its first submitted photo each have one notification record in
+the private DB. Success, rejection, unavailable destination and ambiguous
+delivery are persisted. It does not replay uncertain sends (or sends in
+progress when the process quits); this avoids duplicate notifications.
+
+For the no-login website submission lane, configure a distinct server-only
+`YARD_PHOTO_BETA_SUBMISSION_KEY` (32 characters minimum; never reuse an owner or
+inventory credential). Requests with that key also require
+`X-Yard-Photo-Beta-Client`, a 64-character lowercase HMAC pseudonym derived by
+the trusted website server from the edge-provided client IP. No IP or account
+identifier is accepted from a browser. The submission key may only create,
+reserve, commit, or release; it cannot list, read or review. Create and commit
+return only the request ID. Reservation keys are consumed by the website
+server and never returned to the visitor.
+
+Rolling 24-hour limits: 20 total new requests and 60 total upload reservations,
+with 4 and 9 respectively for each anonymous pseudonym. Retries for the same
+listing do not spend a request slot; attempted reservations keep their quota
+charge even when released. A reservation is bound to the allocating pseudonym
+for anonymous commit/release, with a 24-hour recovery window. If the website
+cannot determine whether an object was written or committed, the owner
+service must reconcile the private object and reservation; stale unknown
+uploads are not automatically deleted. Independent website edge limits still
+apply before opening this feature publicly.
+
+**Private operator recovery:** If an upload dies and fills all three slots, a
+new reservation gets HTTP 409. Use the private database to locate pending
+`yard_photos` rows for the exact request ID (`content_type IS NULL`), and verify
+the request's saved yard, vehicle ID and first-seen tuple. Derive the private R2
+key only from the two stored IDs (`yard-photo-beta/<requestId>/<photoId>`).
+Pause/reconcile any still-running upload for that reservation before doing
+anything else. Use private R2 to inspect the exact object; never pass the key
+or direct object access to a visitor. If the object is valid, belongs to the
+expected reservation, and the listing/request is still eligible, finalize
+with the **owner service** commit API and its actual size/type. If no object
+was written, release only that pending reservation with the owner service
+DELETE API. If the object is wrong, discard only that verified orphan after
+owner authorization, then release the reservation. If object presence or
+commit state is uncertain, retain both and investigate; never delete a
+committed photo or reclaim the slot by touching the database directly.

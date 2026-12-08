@@ -21,6 +21,8 @@ const {
   createPublicInventorySnapshotProvider,
 } = require('./publicInventorySnapshot');
 
+const { openYardPhotoBeta } = require('./yardPhotoBetaRuntime');
+
 const DEFAULT_PORT = 8787;
 const DEFAULT_HOST = '0.0.0.0';
 const DEFAULT_DB_CACHE_SECONDS = 3600;
@@ -125,8 +127,10 @@ async function startInventoryApiServer(options = {}) {
     snapshotPath
   );
 
+  let beta;
   try {
     await prewarmSnapshot(snapshotProvider);
+    beta = openYardPhotoBeta({ inventoryDb: db, vehicleDbPath, apiKey });
   } catch (error) {
     await closeDatabase(db).catch(() => {});
     if (ownsSnapshotDirectory) {
@@ -141,6 +145,7 @@ async function startInventoryApiServer(options = {}) {
     db,
     dbCacheSeconds,
     snapshotProvider,
+    yardPhotoBeta: beta?.router,
   });
   const server = http.createServer(requestHandler);
 
@@ -150,6 +155,7 @@ async function startInventoryApiServer(options = {}) {
 
   const shutdown = () => {
     server.close(() => {
+      beta?.close();
       db.close(() => {
         if (ownsSnapshotDirectory) {
           fs.rmSync(publicSnapshotDirectory, { recursive: true, force: true });
