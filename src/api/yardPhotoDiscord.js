@@ -76,19 +76,29 @@ function plain(value) {
     .replace(/[\\\x60*_~|<>]/g, (character) => '\\' + character);
 }
 
-function message({ id, listing }, event) {
+function message({ id, listing, photos }, event) {
   const requested = event === 'requested';
-  const label = requested ? 'New yard photo request' : 'Yard photo ready for private review';
   const url = new URL(requested ? '/yard-photo-beta' : '/yard-photo-beta/moderate', 'https://www.jalopybot.com');
-  if (requested) url.searchParams.set('requestId', id);
-  const vehicle = [listing.year, listing.make, listing.model].map(plain).filter(Boolean).join(' ');
-  const row = plain(listing.rowNumber);
-  const details = [vehicle, plain(listing.yardName), row ? 'Row ' + row : null,
-    'Listing #' + listing.vehicleId].filter(Boolean).join(' · ');
+  url.searchParams.set('requestId', id);
+  const title = [listing.year, listing.make, listing.model].map(plain).filter(Boolean).join(' ').slice(0, 256);
+  const fields = [
+    { name: 'Yard', value: plain(listing.yardName) || 'Not listed', inline: true },
+    { name: 'Row', value: plain(listing.rowNumber) || 'Not listed', inline: true },
+  ];
+  if (!requested) fields.push({ name: 'Photos', value: String(photos.length), inline: true });
   return {
-    content: [label, details, '<' + url.href + '>'].join('\n'),
+    embeds: [{
+      author: { name: requested ? 'Yard photo request' : 'Yard photos ready for review' },
+      title: title || 'Vehicle listing',
+      color: requested ? 0x5e8ee4 : 0x22a55b,
+      fields,
+      footer: { text: 'Listing #' + listing.vehicleId },
+    }],
+    components: [{
+      type: 1,
+      components: [{ type: 2, style: 5, label: requested ? 'Add photos' : 'Review photos', url: url.href }],
+    }],
     allowed_mentions: { parse: [] },
-    flags: 4,
   };
 }
 

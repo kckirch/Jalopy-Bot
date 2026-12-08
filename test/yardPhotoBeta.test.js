@@ -232,11 +232,28 @@ test('Discord sends two private metadata notices total, despite request/commit r
   assert.deepEqual(discord.posts.map(({ route }) => route), [
     `/channels/${discord.requested}/messages`, `/channels/${discord.submitted}/messages`,
   ]);
-  const link = `<https://www.jalopybot.com/yard-photo-beta?requestId=${id}>`;
-  assert.deepEqual(discord.posts.map(({ payload }) => payload), [
-    { content: `New yard photo request\n2003 VW GOLF · Nampa · Row 35 · Listing #2\n${link}`, allowed_mentions: { parse: [] }, flags: 4 },
-    { content: `Yard photo ready for private review\n2003 VW GOLF · Nampa · Row 35 · Listing #2\n<https://www.jalopybot.com/yard-photo-beta/moderate>`, allowed_mentions: { parse: [] }, flags: 4 },
-  ]);
+  const fields = [
+    { name: 'Yard', value: 'Nampa', inline: true },
+    { name: 'Row', value: '35', inline: true },
+  ];
+  const [requestNotice, reviewNotice] = discord.posts.map(({ payload }) => payload);
+  for (const payload of [requestNotice, reviewNotice]) {
+    assert.deepEqual(payload.allowed_mentions, { parse: [] });
+    assert.equal(payload.attachments, undefined);
+    assert.equal(payload.embeds.length, 1);
+    assert.equal(payload.embeds[0].title, '2003 VW GOLF');
+    assert.equal(payload.embeds[0].footer.text, 'Listing #2');
+    assert.equal(payload.embeds[0].image, undefined);
+    assert.equal(payload.embeds[0].thumbnail, undefined);
+  }
+  assert.deepEqual(requestNotice.embeds[0].fields, fields);
+  assert.deepEqual(reviewNotice.embeds[0].fields, [...fields, { name: 'Photos', value: '1', inline: true }]);
+  assert.deepEqual(requestNotice.components, [{ type: 1, components: [
+    { type: 2, style: 5, label: 'Add photos', url: `https://www.jalopybot.com/yard-photo-beta?requestId=${id}` },
+  ] }]);
+  assert.deepEqual(reviewNotice.components, [{ type: 1, components: [
+    { type: 2, style: 5, label: 'Review photos', url: `https://www.jalopybot.com/yard-photo-beta/moderate?requestId=${id}` },
+  ] }]);
   assert.equal(outcome(photoDb, 'requested'), 'sent');
   assert.equal(outcome(photoDb, 'submitted'), 'sent');
 });
