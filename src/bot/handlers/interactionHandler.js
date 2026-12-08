@@ -1,3 +1,4 @@
+const { createYardPhotoReviewHandler } = require('./yardPhotoReviewHandler');
 const { handleAutocompleteInteraction } = require('./autocompleteHandler');
 const { manageAlertsId, managerTarget } = require('../utils/manageAlertsButton');
 const { isSearchButton } = require('../utils/reopenSearch');
@@ -31,6 +32,7 @@ function createInteractionHandler({
   commandHandlers = DEFAULT_COMMAND_HANDLERS,
   ensureCommandAccess = ensureElevatedCommandAccess,
   handleAutocomplete = handleAutocompleteInteraction,
+  handleYardPhotoReview = createYardPhotoReviewHandler(),
   logger = console,
 } = {}) {
   return async function handleInteraction(interaction) {
@@ -39,6 +41,8 @@ function createInteractionHandler({
         await handleAutocomplete(interaction);
         return;
       }
+
+      if (await handleYardPhotoReview(interaction)) return;
 
       const commandName = commandForInteraction(interaction);
       if (commandName) {

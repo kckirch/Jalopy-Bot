@@ -29,6 +29,10 @@ const schema = `
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(request_id, event)
   );
+  CREATE TABLE IF NOT EXISTS yard_photo_discord_reviews (
+    request_id TEXT PRIMARY KEY REFERENCES yard_photo_requests(id),
+    message_id TEXT NOT NULL UNIQUE
+  );
   CREATE TABLE IF NOT EXISTS yard_photo_upload_budget (
     photo_id TEXT PRIMARY KEY,
     client TEXT,
@@ -84,6 +88,13 @@ function createYardPhotoBetaStore(db, owner) {
       updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'pending'`).run(id, event).changes !== 0,
     finishNotification: (id, event, outcome) => db.prepare(`UPDATE yard_photo_notifications SET outcome = ?,
       updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'sending'`).run(outcome, id, event),
+    recordDiscordReview: (id, messageId) => db.prepare(
+      'INSERT INTO yard_photo_discord_reviews VALUES (?, ?)').run(id, messageId),
+    reviewDiscord: (id, messageId, decision) => atomic(db, () => {
+      if (!db.prepare('SELECT 1 FROM yard_photo_discord_reviews WHERE request_id = ? AND message_id = ?')
+        .get(id, messageId)) return null;
+      return reviewRequest(db, id, decision, get) ?? get(id);
+    }),
     review: (id, decision) => reviewRequest(db, id, decision, get),
   };
 }

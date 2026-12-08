@@ -387,8 +387,19 @@ configured owner and bot, category/child linkage, and the exact two private
 overwrites: everyone denied View Channel/Connect, and only this bot granted
 View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
 Message History. Discord guild owners/administrators inherently bypass these
-overwrites. Notices contain only the request ID and authenticated site link,
-never images, listing details, signed URLs, or mentions.
+overwrites. Notices contain vehicle and yard metadata plus a site link, never
+images, signed URLs, or mentions.
+
+To add **Accept** and **Reject** to new review notices, configure the same unique
+`YARD_PHOTO_BETA_DISCORD_REVIEW_KEY` (at least 32 characters, distinct from other
+keys and the bot token) on the inventory API and Discord bot processes on the same
+host. Also share the owner ID and Discord channel configuration with the bot.
+Do not set this review key on the website or expose it in a reverse proxy.
+The bot only calls the review endpoint on loopback at `INVENTORY_API_PORT`
+(default 8787). Clicks reverify the server owner and private channel permissions;
+the API accepts only the recorded review message. One decision wins even if
+Discord and the website are used at the same time. Existing cards without buttons
+still use the protected **Review photos** link.
 
 A request and its first submitted photo each have one notification record in
 the private DB. Success, rejection, unavailable destination and ambiguous

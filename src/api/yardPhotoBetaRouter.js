@@ -2,6 +2,8 @@ const { timingSafeEqual } = require('node:crypto');
 const { promisify } = require('node:util');
 const { summarizeError } = require('../utils/errorSummary');
 
+const { IDS, UUID, decisions, finalStatuses } = require('./yardPhotoDiscordReviewPolicy');
+
 const PREFIX = '/api/private/yard-photo-beta';
 const REQUESTS = `${PREFIX}/requests`;
 const ACTION = /^\/([a-f0-9-]{36})(?:\/(photos|review)(?:\/([a-f0-9-]{36})(\/commit)?)?)?$/;
@@ -164,11 +166,31 @@ function authenticate(request, ownerKey, submissionKey) {
   return typeof client === 'string' && /^[a-f0-9]{64}$/.test(client) ? { client } : null;
 }
 
-function createYardPhotoBetaRouter({ key, submissionKey, store, inventoryDb, notify = async () => {} }) {
+async function discordReview({ request, response, id, store }) {
+  const body = await readObject(request);
+  if (!UUID.test(id) || !hasFields(body, ['decision', 'messageId']) ||
+    !decisions.includes(body.decision) || typeof body.messageId !== 'string' || !IDS.test(body.messageId)) {
+    return error(response, 400, 'Invalid Discord review');
+  }
+  const result = store.reviewDiscord(id, body.messageId, body.decision);
+  return finalStatuses.has(result?.status)
+    ? send(response, 200, { status: result.status, photoCount: result.photos.length })
+    : error(response, 409, 'This review message is no longer current');
+}
+
+function createYardPhotoBetaRouter({ key, submissionKey, discordReviewKey, store, inventoryDb, notify = async () => {} }) {
   const keyBytes = Buffer.from(key);
   const submissionBytes = submissionKey ? Buffer.from(submissionKey) : null;
+  const discordBytes = discordReviewKey ? Buffer.from(discordReviewKey) : null;
   const lookup = (listing) => findListing(inventoryDb, listing);
   return (request, response, pathname) => {
+    const discordPath = /^\/api\/private\/yard-photo-beta\/requests\/([^/]+)\/discord-review$/.exec(pathname);
+    if (discordPath) {
+      if (request.method !== 'POST' || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress) ||
+        !authorized(request, discordBytes)) return error(response, 404, 'Not found');
+      return discordReview({ request, response, id: discordPath[1], store }).catch(() =>
+        error(response, 500, 'Review failed'));
+    }
     const auth = authenticate(request, keyBytes, submissionBytes);
     if (!auth) return error(response, 404, 'Not found');
     return route({ pathname, request, response, store, lookup, notify, ...auth }).catch((cause) => {

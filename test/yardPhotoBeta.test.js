@@ -12,6 +12,10 @@ const { createYardPhotoBetaStore } = require('../src/api/yardPhotoBetaStore');
 const { createYardPhotoDiscordNotifier } = require('../src/api/yardPhotoDiscord');
 
 // Fake IDs with Discord's expected numeric shape; no real account identifiers.
+const { createYardPhotoReviewHandler } = require('../src/bot/handlers/yardPhotoReviewHandler');
+const { MessagePayload, MessageFlags } = require('discord.js');
+const discordReviewKey = 'unique-fixture-discord-private-review-only-key';
+const discordMessageId = '9'.repeat(18);
 const owner = '1'.repeat(18);
 const apiKey = 'public-inventory-key';
 const key = 'only-available-to-the-authenticated-site-server';
@@ -43,7 +47,7 @@ async function fixture(t, enabled = true, discord) {
   };
   const store = createYardPhotoBetaStore(photoDb, owner);
   const notify = discord && createYardPhotoDiscordNotifier({ store, owner, ...discord });
-  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({ key, submissionKey, store, inventoryDb, notify });
+  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({ key, submissionKey, discordReviewKey: discord?.env.YARD_PHOTO_BETA_DISCORD_REVIEW_KEY, store, inventoryDb, notify });
   const server = http.createServer(createInventoryApiRequestHandler({
     db: inventoryDb, allowedOrigins: ['*'], apiKey, yardPhotoBeta,
   }));
@@ -62,7 +66,7 @@ async function fixture(t, enabled = true, discord) {
       ...options,
     }
   );
-  return { db, photoDb, call };
+  return { db, photoDb, call, port: server.address().port };
 }
 
 test('private route is disabled by default; public key/origin does not reach beta', async (t) => {
@@ -204,12 +208,12 @@ function discordFixture({ drift, postResult, configuration } = {}) {
     calls.push(route);
     if (options.method === 'POST') {
       posts.push({ route, payload: JSON.parse(options.body) });
-      return postResult ? postResult() : new Response('{}', { status: 201 });
+      return postResult ? postResult() : Response.json({ id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } }, { status: 201 });
     }
     const result = routes[route];
     return Response.json(drift ? drift(route, result) : result);
   };
-  return { env, fetcher, calls, posts, requested, submitted };
+  return { env, fetcher, calls, posts, requested, submitted, guild, bot };
 }
 
 function outcome(db, event) {
@@ -377,4 +381,100 @@ test('released uploads retain both budgets; aged quota entries permit retry', as
   assert.equal(photoDb.prepare('SELECT COUNT(*) AS n FROM yard_photos').get().n, 0);
   photoDb.exec('UPDATE yard_photo_upload_budget SET observed_at = 0');
   await cycle(anon);
+});
+
+test('Discord review buttons authorize only the verified owner and reconcile the one saved review', async (t) => {
+  let drift = false;
+  const discord = discordFixture({
+    configuration: { YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey, YARD_PHOTO_BETA_OWNER_DISCORD_ID: owner },
+    drift: (route, value) => drift && route === `/channels/${discord.submitted}` ? { ...value, permission_overwrites: [] } : value,
+  });
+  const { call, port } = await fixture(t, true, discord);
+  const { request: { id } } = await (await call('', identity)).json();
+  const { photo } = await (await call(`/${id}/photos`, {})).json();
+  await call(`/${id}/photos/${photo.id}/commit`, { contentType: 'image/png', bytes: 30 });
+
+  const payload = discord.posts[1].payload;
+  assert.deepEqual(payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
+  assert.equal(payload.embeds[0].image, undefined);
+  assert.equal(payload.attachments, undefined);
+  let saves = 0;
+  const handler = createYardPhotoReviewHandler({
+    env: { ...discord.env, INVENTORY_API_PORT: String(port) },
+    fetcher: async (url, options) => {
+      if (new URL(url).hostname === '127.0.0.1') {
+        saves++;
+        return fetch(url, options);
+      }
+      return discord.fetcher(url, options);
+    },
+  });
+  const makeInteraction = ({ decision = 'approve', requestId = id, user = owner, messageId = discordMessageId,
+    channelId = discord.submitted, author = discord.bot, failEdit = false } = {}) => {
+    const replies = [];
+    const edits = [];
+    const interaction = {
+      isButton: () => true, guildId: discord.guild, channelId, user: { id: user, administrator: true },
+      customId: `yard-photo-review:${decision}:${requestId}`,
+      reply: async ({ content, flags }) => {
+        assert.equal(flags, MessageFlags.Ephemeral);
+        replies.push(content);
+      },
+      deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
+      editReply: async (content) => replies.push(content),
+      message: {
+        id: messageId, channelId, author: { id: author, bot: true },
+        components: payload.components.map((row) => ({ toJSON: () => structuredClone(row) })),
+        embeds: payload.embeds.map((embed) => ({ toJSON: () => structuredClone(embed) })),
+        edit: async (updated) => {
+          if (failEdit) throw new Error('Discord message no longer available');
+          // Run the exact data through discord.js message edit serialization.
+          const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
+          edits.push(wire);
+        },
+      },
+    };
+    return { interaction, replies, edits };
+  };
+  for (const params of [{ user: '2'.repeat(18) }, { channelId: discord.requested }, { requestId: 'invalid' },
+    { author: '2'.repeat(18) }, { requestId: '6cdd9937-f3a1-463b-bb85-d34ea63144fd' }]) {
+    const blocked = makeInteraction(params);
+    assert.equal(await handler(blocked.interaction), true);
+    assert.equal(blocked.replies.length, 1);
+    assert.equal(blocked.edits.length, 0);
+  }
+  drift = true;
+  await handler(makeInteraction().interaction);
+  assert.equal(saves, 0);
+  drift = false;
+
+  const stale = makeInteraction({ messageId: '8'.repeat(18) });
+  await handler(stale.interaction);
+  assert.match(stale.replies[0], /isn’t available/);
+  assert.equal(stale.edits.length, 0);
+  assert.equal((await (await call(`/${id}`)).json()).request.status, 'submitted');
+
+  const a = makeInteraction();
+  const b = makeInteraction({ decision: 'reject' });
+  await Promise.all([handler(a.interaction), handler(b.interaction)]);
+  const { request: { status } } = await (await call(`/${id}`)).json();
+  const expected = status === 'approved' ? 'Accepted' : 'Rejected';
+  for (const { edits } of [a, b]) {
+    assert.equal(edits.length, 1);
+    assert.deepEqual(edits[0].components[0].components.map(({ disabled }) => disabled), [undefined, true, true]);
+    assert.equal(edits[0].embeds[0].fields.at(-1).value, expected);
+  }
+  assert.equal([a, b].filter(({ replies }) => replies[0].startsWith('Already')).length, 1);
+  const refreshFailed = makeInteraction({ decision: status === 'approved' ? 'approve' : 'reject', failEdit: true });
+  await handler(refreshFailed.interaction);
+  assert.match(refreshFailed.replies[0], /website shows the saved decision/);
+
+  const headers = (credential) => ({ 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': credential });
+  for (const credential of [key, submissionKey, apiKey]) {
+    assert.equal((await call(`/${id}/discord-review`, { decision: 'approve', messageId: discordMessageId },
+      { headers: headers(credential) })).status, 404);
+  }
+  assert.equal((await call(`/${id}`, undefined, { headers: headers(discordReviewKey) })).status, 404);
+  assert.equal((await call('/not-a-uuid/discord-review', { decision: 'reject', messageId: discordMessageId },
+    { headers: headers(discordReviewKey) })).status, 400);
 });
