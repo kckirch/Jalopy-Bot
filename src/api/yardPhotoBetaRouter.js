@@ -23,7 +23,7 @@ function error(response, status, message) {
 
 function authorized(request, key) {
   const value = request.headers['x-yard-photo-beta-key'];
-  return typeof value === 'string' && Buffer.byteLength(value) === key.length &&
+  return Boolean(key) && typeof value === 'string' && Buffer.byteLength(value) === key.length &&
     timingSafeEqual(Buffer.from(value), key);
 }
 
@@ -63,20 +63,24 @@ function findListing(db, { vehicleId, yardId, firstSeen }) {
       AND vehicle_status IN ('NEW','ACTIVE')`, [vehicleId, yardId, firstSeen]);
 }
 
-async function create({ store, lookup, notify, request, response }) {
+function sendRequest(response, code, request, client) {
+  return send(response, code, { request: client ? { id: request.id } : request });
+}
+
+async function create({ store, lookup, notify, request, response, client }) {
   const body = await readObject(request);
   if (!hasFields(body, ['vehicleId', 'yardId', 'firstSeen']) || !validIdentity(body)) {
     return error(response, 400, 'Invalid listing identity');
   }
   const listing = await lookup(body);
   if (!listing) return error(response, 409, 'This listing is no longer active');
-  const result = store.create(listing);
+  const result = store.create(listing, client);
   if (result.limited) return error(response, 429, 'Beta request limit reached');
   await notify(result.request.id, 'requested');
-  return send(response, result.created ? 201 : 200, { request: result.request });
+  return sendRequest(response, result.created ? 201 : 200, result.request, client);
 }
 
-async function photoAction({ store, lookup, notify, current, photoId, request, response }) {
+async function photoAction({ store, lookup, notify, current, photoId, request, response, client }) {
   const body = await readObject(request);
   if (!body) return error(response, 400, 'Invalid photo input');
   const { contentType, bytes } = body;
@@ -87,14 +91,17 @@ async function photoAction({ store, lookup, notify, current, photoId, request, r
   if (!photoId && !hasFields(body, [])) return error(response, 400, 'Invalid photo input');
   if (!(await lookup(current.listing))) return error(response, 409, 'This listing is no longer active');
 
-  if (!photoId) {
-    const photo = store.allocate(current.id);
-    return photo ? send(response, 201, { photo }) : error(response, 409, 'Request closed or photo limit reached');
-  }
-  const updated = store.commit(current.id, photoId, body);
+  if (!photoId) return reservePhoto(store, response, current.id, client);
+  const updated = store.commit(current.id, photoId, body, client);
   if (!updated) return error(response, 409, 'Photo reservation is unavailable');
   await notify(updated.id, 'submitted');
-  return send(response, 200, { request: updated });
+  return sendRequest(response, 200, updated, client);
+}
+
+function reservePhoto(store, response, id, client) {
+  const photo = store.allocate(id, client);
+  if (photo?.limited) return error(response, 429, 'Beta upload limit reached');
+  return photo ? send(response, 201, { photo }) : error(response, 409, 'Request closed or photo limit reached');
 }
 
 async function review({ store, current, request, response }) {
@@ -106,20 +113,27 @@ async function review({ store, current, request, response }) {
   return updated ? send(response, 200, { request: updated }) : error(response, 409, 'No submitted photo to review or request already reviewed');
 }
 
-async function route({ pathname, request, response, store, lookup, notify }) {
+async function route(context) {
+  const { pathname, request, response, store, client } = context;
+  if (client && !submissionRoute(pathname, request.method)) return error(response, 404, 'Not found');
   if (pathname === REQUESTS) {
     if (request.method === 'GET') return send(response, 200, { requests: store.list() });
-    if (request.method === 'POST') return create({ store, lookup, notify, request, response });
+    if (request.method === 'POST') return create(context);
   }
 
   const match = pathname.startsWith(REQUESTS) && ACTION.exec(pathname.slice(REQUESTS.length));
   if (!match) return error(response, 404, 'Not found');
   const [, id, action, photoId, commit] = match;
+  return routeRecord(context, { id, action, photoId, commit });
+}
+
+function routeRecord(context, { id, action, photoId, commit }) {
+  const { request, response, store } = context;
   if (action === 'review' && photoId) return error(response, 404, 'Not found');
   const current = store.get(id);
   if (!current) return error(response, 404, 'Not found');
   if (request.method === 'GET' && !action) return send(response, 200, { request: current });
-  if (action === 'photos') return dispatchPhotos({ store, lookup, notify, current, photoId, commit, request, response });
+  if (action === 'photos') return dispatchPhotos({ ...context, current, photoId, commit });
   if (request.method === 'POST' && action === 'review') {
     return review({ store, current, request, response });
   }
@@ -127,21 +141,37 @@ async function route({ pathname, request, response, store, lookup, notify }) {
 }
 
 function dispatchPhotos(context) {
-  const { request, response, store, current, photoId, commit } = context;
+  const { request, response, store, current, photoId, commit, client } = context;
   if (request.method === 'DELETE' && photoId && !commit) {
-    return store.release(current.id, photoId) ?
+    return store.release(current.id, photoId, client) ?
       send(response, 200, { ok: true }) : error(response, 409, 'Reservation cannot be released');
   }
   if (request.method === 'POST' && (!photoId || commit)) return photoAction(context);
   return error(response, 405, 'Method not allowed');
 }
 
-function createYardPhotoBetaRouter({ key, store, inventoryDb, notify = async () => {} }) {
+function submissionRoute(pathname, method) {
+  if (pathname === REQUESTS) return method === 'POST';
+  if (!pathname.startsWith(REQUESTS)) return false;
+  const match = ACTION.exec(pathname.slice(REQUESTS.length));
+  return match?.[2] === 'photos' && (method === 'POST' || method === 'DELETE');
+}
+
+function authenticate(request, ownerKey, submissionKey) {
+  if (authorized(request, ownerKey)) return {};
+  if (!authorized(request, submissionKey)) return null;
+  const client = request.headers['x-yard-photo-beta-client'];
+  return typeof client === 'string' && /^[a-f0-9]{64}$/.test(client) ? { client } : null;
+}
+
+function createYardPhotoBetaRouter({ key, submissionKey, store, inventoryDb, notify = async () => {} }) {
   const keyBytes = Buffer.from(key);
+  const submissionBytes = submissionKey ? Buffer.from(submissionKey) : null;
   const lookup = (listing) => findListing(inventoryDb, listing);
   return (request, response, pathname) => {
-    if (!authorized(request, keyBytes)) return error(response, 404, 'Not found');
-    return route({ pathname, request, response, store, lookup, notify }).catch((cause) => {
+    const auth = authenticate(request, keyBytes, submissionBytes);
+    if (!auth) return error(response, 404, 'Not found');
+    return route({ pathname, request, response, store, lookup, notify, ...auth }).catch((cause) => {
       console.error('[yard-photo-beta] request failed:', summarizeError(cause));
       return error(response, 500, 'Request failed');
     });

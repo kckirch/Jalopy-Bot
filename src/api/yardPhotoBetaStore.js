@@ -29,6 +29,16 @@ const schema = `
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(request_id, event)
   );
+  CREATE TABLE IF NOT EXISTS yard_photo_upload_budget (
+    photo_id TEXT PRIMARY KEY,
+    client TEXT,
+    observed_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS yard_photo_request_budget (
+    request_id TEXT PRIMARY KEY,
+    client TEXT NOT NULL,
+    observed_at INTEGER NOT NULL
+  );
   CREATE TRIGGER IF NOT EXISTS yard_photo_notify_requested
   AFTER INSERT ON yard_photo_requests
   BEGIN
@@ -66,11 +76,10 @@ function createYardPhotoBetaStore(db, owner) {
   return {
     get,
     list: () => db.prepare('SELECT * FROM yard_photo_requests ORDER BY rowid DESC LIMIT 100').all().map(decorate),
-    create: (listing) => createRequest(db, listing, get),
-    allocate: (id) => allocatePhoto(db, id),
-    release: (requestId, id) => db.prepare(`DELETE FROM yard_photos
-      WHERE request_id = ? AND id = ? AND content_type IS NULL`).run(requestId, id).changes !== 0,
-    commit: (id, photoId, upload) => commitPhoto(db, id, photoId, upload, get),
+    create: (listing, client) => atomic(db, () => createRequest(db, listing, client, get)),
+    allocate: (id, client) => atomic(db, () => allocatePhoto(db, id, client)),
+    release: (requestId, id, client) => atomic(db, () => releasePhoto(db, requestId, id, client)),
+    commit: (id, photoId, upload, client) => atomic(db, () => commitPhoto(db, id, photoId, upload, client, get)),
     claimNotification: (id, event) => db.prepare(`UPDATE yard_photo_notifications SET outcome = 'sending',
       updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'pending'`).run(id, event).changes !== 0,
     finishNotification: (id, event, outcome) => db.prepare(`UPDATE yard_photo_notifications SET outcome = ?,
@@ -83,7 +92,19 @@ function objectKey(requestId, photoId) {
   return `yard-photo-beta/${requestId}/${photoId}`;
 }
 
-function createRequest(db, listing, get) {
+function atomic(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function createRequest(db, listing, client, get) {
   const { vehicleId, yardId, firstSeen } = listing;
   const existing = db.prepare(`SELECT id FROM yard_photo_requests
     WHERE vehicle_id = ? AND yard_id = ? AND first_seen = ?`).get(vehicleId, yardId, firstSeen);
@@ -91,26 +112,58 @@ function createRequest(db, listing, get) {
 
   const now = new Date();
   const oneDayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-  if (db.prepare('SELECT COUNT(*) AS n FROM yard_photo_requests WHERE created_at > ?').get(oneDayAgo).n >= 20) {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM yard_photo_requests WHERE created_at > ?').get(oneDayAgo).n;
+  if (total >= 20 || requestLimit(db, client, now.getTime())) {
     return { limited: true };
   }
   const id = randomUUID();
   db.prepare(`INSERT INTO yard_photo_requests
     (id, vehicle_id, yard_id, first_seen, listing, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
     .run(id, vehicleId, yardId, firstSeen, JSON.stringify(listing), now.toISOString());
+  if (client) db.prepare('INSERT INTO yard_photo_request_budget VALUES (?, ?, ?)').run(id, client, now.getTime());
   return { created: true, request: get(id) };
 }
 
-function allocatePhoto(db, requestId) {
+function requestLimit(db, client, now) {
+  db.prepare('DELETE FROM yard_photo_request_budget WHERE observed_at <= ?').run(now - 86_400_000);
+  if (!client) return false;
+  return db.prepare('SELECT COUNT(*) AS n FROM yard_photo_request_budget WHERE client = ?').get(client).n >= 4;
+}
+
+function uploadLimit(db, client, now) {
+  db.prepare('DELETE FROM yard_photo_upload_budget WHERE observed_at <= ?').run(now - 86_400_000);
+  const { total, personal } = db.prepare(`SELECT COUNT(*) AS total, COUNT(CASE WHEN client = ? THEN 1 END) AS personal
+    FROM yard_photo_upload_budget`).get(client ?? null);
+  return total >= 60 || (client && personal >= 9);
+}
+
+function allocatePhoto(db, requestId, client) {
+  const now = Date.now();
+  if (uploadLimit(db, client, now)) return { limited: true };
   const id = randomUUID();
   const result = db.prepare(`INSERT INTO yard_photos (id, request_id)
     SELECT ?, id FROM yard_photo_requests
     WHERE id = ? AND status IN ('requested','submitted')
       AND (SELECT COUNT(*) FROM yard_photos WHERE request_id = ?) < 3`).run(id, requestId, requestId);
-  return result.changes ? { id, key: objectKey(requestId, id) } : null;
+  if (!result.changes) return null;
+  db.prepare('INSERT INTO yard_photo_upload_budget VALUES (?, ?, ?)').run(id, client ?? null, now);
+  return { id, key: objectKey(requestId, id) };
 }
 
-function commitPhoto(db, requestId, photoId, { contentType, bytes }, get) {
+function clientOwnsPhoto(db, id, client) {
+  if (!client) return true;
+  const observedAfter = Date.now() - 86_400_000;
+  return Boolean(db.prepare(`SELECT 1 FROM yard_photo_upload_budget
+    WHERE photo_id = ? AND client = ? AND observed_at > ?`).get(id, client, observedAfter));
+}
+
+function releasePhoto(db, requestId, id, client) {
+  return clientOwnsPhoto(db, id, client) && db.prepare(`DELETE FROM yard_photos
+    WHERE request_id = ? AND id = ? AND content_type IS NULL`).run(requestId, id).changes !== 0;
+}
+
+function commitPhoto(db, requestId, photoId, { contentType, bytes }, client, get) {
+  if (!clientOwnsPhoto(db, photoId, client)) return null;
   const previous = db.prepare(`SELECT content_type, bytes FROM yard_photos
     WHERE id = ? AND request_id = ?`).get(photoId, requestId);
   if (!previous) return null;
@@ -118,20 +171,12 @@ function commitPhoto(db, requestId, photoId, { contentType, bytes }, get) {
     return previous.content_type === contentType && previous.bytes === bytes ? get(requestId) : null;
   }
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = db.prepare(`UPDATE yard_photo_requests SET status = 'submitted'
-      WHERE id = ? AND status IN ('requested','submitted')`).run(requestId);
-    if (result.changes) {
-      db.prepare('UPDATE yard_photos SET content_type = ?, bytes = ? WHERE id = ?')
-        .run(contentType, bytes, photoId);
-    }
-    db.exec('COMMIT');
-    return result.changes ? get(requestId) : null;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
+  const result = db.prepare(`UPDATE yard_photo_requests SET status = 'submitted'
+    WHERE id = ? AND status IN ('requested','submitted')`).run(requestId);
+  if (result.changes) {
+    db.prepare('UPDATE yard_photos SET content_type = ?, bytes = ? WHERE id = ?').run(contentType, bytes, photoId);
   }
+  return result.changes ? get(requestId) : null;
 }
 
 function reviewRequest(db, id, decision, get) {

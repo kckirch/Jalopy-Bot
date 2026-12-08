@@ -15,6 +15,7 @@ const { createYardPhotoDiscordNotifier } = require('../src/api/yardPhotoDiscord'
 const owner = '1'.repeat(18);
 const apiKey = 'public-inventory-key';
 const key = 'only-available-to-the-authenticated-site-server';
+const submissionKey = 'different-fixture-submission-header-value';
 const base = '/api/private/yard-photo-beta/requests';
 const identity = { vehicleId: 2, yardId: 4, firstSeen: '2026-12-08 04:03:02' };
 
@@ -42,7 +43,7 @@ async function fixture(t, enabled = true, discord) {
   };
   const store = createYardPhotoBetaStore(photoDb, owner);
   const notify = discord && createYardPhotoDiscordNotifier({ store, owner, ...discord });
-  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({ key, store, inventoryDb, notify });
+  const yardPhotoBeta = enabled && createYardPhotoBetaRouter({ key, submissionKey, store, inventoryDb, notify });
   const server = http.createServer(createInventoryApiRequestHandler({
     db: inventoryDb, allowedOrigins: ['*'], apiKey, yardPhotoBeta,
   }));
@@ -273,4 +274,88 @@ test('ambiguous Discord POST is recorded and retries cannot duplicate the notice
   assert.deepEqual(await initial.json(), await retry.json());
   assert.equal(discord.posts.length, 1);
   assert.equal(outcome(photoDb, 'requested'), 'uncertain');
+});
+
+function submission(call, client = 'a'.repeat(64)) {
+  return (suffix, body, method) => call(suffix, body, {
+    ...(method && {method}),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Yard-Photo-Beta-Key': submissionKey,
+      'X-Yard-Photo-Beta-Client': client,
+    },
+  });
+}
+
+test('anonymous service cannot read or review; allocation is bound to its pseudonym', async (t) => {
+  const { call } = await fixture(t);
+  const anon = submission(call);
+  const other = submission(call, 'b'.repeat(64));
+  assert.equal((await submission(call, '192.0.2.2')('', identity)).status, 404);
+  assert.equal((await anon('', { ...identity, yardId: 9 })).status, 409);
+  assert.equal((await anon()).status, 404);
+  const newest = await anon('', identity);
+  assert.equal(newest.status, 201);
+  const { request: { id }, ...unexpected } = await newest.json();
+  assert.deepEqual(unexpected, {});
+  assert.deepEqual(await (await other('', identity)).json(), { request: { id } });
+  assert.equal((await anon(`/${id}`)).status, 404);
+  assert.equal((await anon(`/${id}/review`, { decision: 'approve' })).status, 404);
+  const reserve = await anon(`/${id}/photos`, {});
+  const { photo } = await reserve.json();
+  const photoPath = `/${id}/photos/${photo.id}`;
+  assert.equal((await other(photoPath, undefined, 'DELETE')).status, 409);
+  const image = { contentType: 'image/png', bytes: 40 };
+  assert.equal((await other(`${photoPath}/commit`, image)).status, 409);
+  assert.deepEqual(await (await anon(`${photoPath}/commit`, image)).json(), { request: { id } });
+  assert.equal((await anon(photoPath, undefined, 'DELETE')).status, 409);
+  assert.equal((await call(`/${id}/review`, { decision: 'approve' })).status, 200);
+  assert.deepEqual(await (await anon('', identity)).json(), { request: { id } });
+  assert.equal((await anon(`/${id}/photos`, {})).status, 409);
+});
+
+function addVehicles(db) {
+  const insert = db.prepare(`INSERT INTO vehicles VALUES (?,4,?,'Nampa',2003,'VW','GOLF',35,'NEW')`);
+  for (let id = 4; id <= 25; id++) insert.run(id, identity.firstSeen);
+}
+
+test('atomic request quotas count only new distinct listings and cover multiple callers', async (t) => {
+  const { db, call, photoDb } = await fixture(t);
+  addVehicles(db);
+  const anon = submission(call);
+  const create = (client, vehicleId) => submission(call, client)('', { ...identity, vehicleId });
+  const batch = await Promise.all([4, 5, 6, 7, 8].map((vehicleId) => anon('', { ...identity, vehicleId })));
+  assert.deepEqual(batch.map((res) => res.status).sort(), [201, 201, 201, 201, 429]);
+  const accepted = batch.findIndex((response) => response.status === 201) + 4;
+  assert.equal((await anon('', { ...identity, vehicleId: accepted })).status, 200);
+
+  photoDb.exec('UPDATE yard_photo_request_budget SET observed_at = 0');
+  const refused = batch.findIndex((response) => response.status === 429) + 4;
+  assert.equal((await anon('', { ...identity, vehicleId: refused })).status, 201);
+  for (let vehicleId = 9; vehicleId <= 23; vehicleId++) {
+    assert.equal((await create(vehicleId.toString(16).padStart(64, '0'), vehicleId)).status, 201);
+  }
+  assert.equal((await create('c'.repeat(64), 24)).status, 429);
+  assert.equal(photoDb.prepare('SELECT COUNT(*) AS n FROM yard_photo_requests').get().n, 20);
+});
+
+test('released uploads retain both budgets; aged quota entries permit retry', async (t) => {
+  const { call, photoDb } = await fixture(t);
+  const anon = submission(call);
+  const { request: { id } } = await (await anon('', identity)).json();
+  const photoBase = `/${id}/photos`;
+  async function cycle(anonymous) {
+    const reserved = await anonymous(photoBase, {});
+    assert.equal(reserved.status, 201);
+    const { photo } = await reserved.json();
+    assert.equal((await anonymous(`${photoBase}/${photo.id}`, undefined, 'DELETE')).status, 200);
+  }
+  for (let index = 0; index < 9; index++) await cycle(anon);
+  assert.equal((await anon(photoBase, {})).status, 429);
+  for (let index = 0; index < 51; index++) await cycle(submission(call, index.toString(16).padStart(64, '0')));
+  assert.equal((await submission(call, 'e'.repeat(64))(photoBase, {})).status, 429);
+  assert.equal(photoDb.prepare('SELECT COUNT(*) AS n FROM yard_photo_upload_budget').get().n, 60);
+  assert.equal(photoDb.prepare('SELECT COUNT(*) AS n FROM yard_photos').get().n, 0);
+  photoDb.exec('UPDATE yard_photo_upload_budget SET observed_at = 0');
+  await cycle(anon);
 });

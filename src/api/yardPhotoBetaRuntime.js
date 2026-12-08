@@ -18,6 +18,12 @@ function openPrivateFile(dbPath, vehicleDbPath) {
   }
 }
 
+function anonymousKey(env, key, apiKey) {
+  const value = env.YARD_PHOTO_BETA_SUBMISSION_KEY;
+  if (typeof value !== 'string' || value.length < 32 || value === key || value === apiKey) return undefined;
+  return value;
+}
+
 function openYardPhotoBeta({ inventoryDb, vehicleDbPath, apiKey, env = process.env }) {
   if (env.YARD_PHOTO_BETA_ENABLED !== 'true') return null;
   const key = env.YARD_PHOTO_BETA_KEY;
@@ -33,7 +39,10 @@ function openYardPhotoBeta({ inventoryDb, vehicleDbPath, apiKey, env = process.e
   try {
     const store = createYardPhotoBetaStore(database, owner);
     return {
-      router: createYardPhotoBetaRouter({ key, store, inventoryDb, notify: createYardPhotoDiscordNotifier({ env, owner, store }) }),
+      router: createYardPhotoBetaRouter({
+        key, store, inventoryDb, submissionKey: anonymousKey(env, key, apiKey),
+        notify: createYardPhotoDiscordNotifier({ env, owner, store }),
+      }),
       close: () => database.close(),
     };
   } catch (error) {

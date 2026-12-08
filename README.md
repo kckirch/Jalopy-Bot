@@ -394,3 +394,23 @@ A request and its first submitted photo each have one notification record in
 the private DB. Success, rejection, unavailable destination and ambiguous
 delivery are persisted. It does not replay uncertain sends (or sends in
 progress when the process quits); this avoids duplicate notifications.
+
+For the no-login website submission lane, configure a distinct server-only
+`YARD_PHOTO_BETA_SUBMISSION_KEY` (32 characters minimum; never reuse an owner or
+inventory credential). Requests with that key also require
+`X-Yard-Photo-Beta-Client`, a 64-character lowercase HMAC pseudonym derived by
+the trusted website server from the edge-provided client IP. No IP or account
+identifier is accepted from a browser. The submission key may only create,
+reserve, commit, or release; it cannot list, read or review. Create and commit
+return only the request ID. Reservation keys are consumed by the website
+server and never returned to the visitor.
+
+Rolling 24-hour limits: 20 total new requests and 60 total upload reservations,
+with 4 and 9 respectively for each anonymous pseudonym. Retries for the same
+listing do not spend a request slot; attempted reservations keep their quota
+charge even when released. A reservation is bound to the allocating pseudonym
+for anonymous commit/release, with a 24-hour recovery window. If the website
+cannot determine whether an object was written or committed, the owner
+service must reconcile the private object and reservation; stale unknown
+uploads are not automatically deleted. Independent website edge limits still
+apply before opening this feature publicly.
