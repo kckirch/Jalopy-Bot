@@ -414,3 +414,19 @@ cannot determine whether an object was written or committed, the owner
 service must reconcile the private object and reservation; stale unknown
 uploads are not automatically deleted. Independent website edge limits still
 apply before opening this feature publicly.
+
+**Private operator recovery:** If an upload dies and fills all three slots, a
+new reservation gets HTTP 409. Use the private database to locate pending
+`yard_photos` rows for the exact request ID (`content_type IS NULL`), and verify
+the request's saved yard, vehicle ID and first-seen tuple. Derive the private R2
+key only from the two stored IDs (`yard-photo-beta/<requestId>/<photoId>`).
+Pause/reconcile any still-running upload for that reservation before doing
+anything else. Use private R2 to inspect the exact object; never pass the key
+or direct object access to a visitor. If the object is valid, belongs to the
+expected reservation, and the listing/request is still eligible, finalize
+with the **owner service** commit API and its actual size/type. If no object
+was written, release only that pending reservation with the owner service
+DELETE API. If the object is wrong, discard only that verified orphan after
+owner authorization, then release the reservation. If object presence or
+commit state is uncertain, retain both and investigate; never delete a
+committed photo or reclaim the slot by touching the database directly.
