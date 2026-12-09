@@ -372,8 +372,8 @@ Use a private runtime directory; switching owner requires a new database.
   accepts an arbitrary image URL or object key. After a failed upload and
   confirmed private object cleanup, `DELETE /requests/:id/photos/:photoId`
   releases the pending reservation, never a committed image.
-- `POST /requests/:id/review` takes `{decision: "approve" | "reject"}`.
-  Approval never publishes an image. Public inventory routes cannot retrieve it.
+- Only the private, loopback Discord review action can set a decision. Approval
+  never publishes an image. Public inventory routes cannot retrieve it.
 
 Inventory upstream does not supply VIN or stock ID; this binds the request to
 the exact reported inventory row and first-seen timestamp, not a guaranteed
@@ -386,20 +386,27 @@ guild's verified private category and two text channels by setting the five
 configured owner and bot, category/child linkage, and the exact two private
 overwrites: everyone denied View Channel/Connect, and only this bot granted
 View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
-Message History. Discord guild owners/administrators inherently bypass these
-overwrites. Notices contain vehicle and yard metadata plus a site link, never
-images, signed URLs, or mentions.
+Message History. The review channel alone permits the bot Attach Files for
+owner-only ephemeral previews. Discord guild owners/administrators inherently bypass these
+overwrites. Request notices link to the public upload page. Submitted-photo
+notices open **Review photos** inside Discord, with no website review link.
 
-To add **Accept** and **Reject** to new review notices, configure the same unique
-`YARD_PHOTO_BETA_DISCORD_REVIEW_KEY` (at least 32 characters, distinct from other
-keys and the bot token) on the inventory API and Discord bot processes on the same
-host. Also share the owner ID and Discord channel configuration with the bot.
-Do not set this review key on the website or expose it in a reverse proxy.
-The bot only calls the review endpoint on loopback at `INVENTORY_API_PORT`
-(default 8787). Clicks reverify the server owner and private channel permissions;
-the API accepts only the recorded review message. One decision wins even if
-Discord and the website are used at the same time. Existing cards without buttons
-still use the protected **Review photos** link.
+Set the same unique `YARD_PHOTO_BETA_DISCORD_REVIEW_KEY` (at least 32 characters,
+distinct from other keys and the bot token) on the API and bot on the same host.
+Never set it on the website or forward it in a reverse proxy. The bot also uses
+a media-only `YARD_PHOTO_BETA_PREVIEW_KEY` to read individual pending photos.
+Set only that derived key in the Discord bot: lowercase hex HMAC-SHA256 of
+`yard-photo-beta:discord-preview:v1` keyed by the existing inventory API's
+`YARD_PHOTO_BETA_KEY` (matching the website's `YARD_PHOTO_BOT_KEY`). Never
+copy the underlying API key into the Discord bot process.
+On each click the bot checks the owner, the approved private channel and the
+original bot message. The previews appear only to the owner in the Discord
+interaction; images are never attached to the channel message. The card shows
+**Accept** and **Reject** for the exact set previewed and clears both buttons
+after saving. Existing cards with prior native buttons open
+the preview on first click. Cards with only a legacy website link cannot be
+reviewed from that link; reconcile pending card IDs without reposting final
+decisions or exposing photos in another channel.
 
 A request and its first submitted photo each have one notification record in
 the private DB. Success, rejection, unavailable destination and ambiguous

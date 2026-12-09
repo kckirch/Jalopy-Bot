@@ -98,7 +98,6 @@ function createYardPhotoBetaStore(db, owner) {
       if (current.photos.length !== photoCount) return null;
       return reviewRequest(db, id, decision, get);
     }),
-    review: (id, decision) => reviewRequest(db, id, decision, get),
   };
 }
 
