@@ -63,7 +63,7 @@ async function fixture(t, enabled = true, discord) {
   return { db, photoDb, call, port: server.address().port };
 }
 
-function discordFixture({ drift, postResult, configuration, inlineMedia, roles } = {}) {
+function discordFixture({ drift, postResult, configuration, inlineMedia, roles, members } = {}) {
   const guild = '3'.repeat(18);
   const category = '4'.repeat(18);
   const requested = '5'.repeat(18);
@@ -120,6 +120,7 @@ function discordFixture({ drift, postResult, configuration, inlineMedia, roles }
       return Response.json(post, { status: options.method === 'POST' ? 201 : 200 });
     }
     if (messages.has(route)) return Response.json(messages.get(route));
+    if (route === `/guilds/${guild}/members`) return Response.json(members(parsed.searchParams));
     const result = routes[route];
     return Response.json(drift ? drift(route, result) : result);
   };

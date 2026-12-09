@@ -388,7 +388,7 @@ overwrites: everyone denied View Channel/Connect, and only this bot granted
 View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
 Message History. The review channel alone permits the bot Attach Files for
 native image attachments. Discord guild owners and administrators inherently
-bypass channel overwrites. If any other role grants Administrator, if grants
+bypass channel overwrites. If any other member has Administrator, if assignments
 cannot be verified, or if the media cannot be attached, the bot does not attach
 photos to a channel post. Where the private channel itself is verified, the
 owner can still use **Review photos** for ephemeral previews. Request notices
@@ -406,7 +406,10 @@ On each click the bot checks the owner, the approved private channel and the
 original bot message. The original private review post displays the sanitized
 WebP uploads inline, with **Accept** and **Reject** on that same message for
 the exact attachment count. Additional uploads update that message, not a new
-notification. A completed decision removes the attachments and buttons from the
+notification. Upload retries also clear any prior inline photos when access
+can no longer be verified and the original post can still be safely identified.
+Permission changes outside a review action are not monitored; do not grant
+Administrator to unrelated members while photos are pending. A completed decision removes the attachments and buttons from the
 message; it cannot recall a copy that was already downloaded. Existing cards
 with native buttons can load the attachments in place using **Review photos**
 when the same attachment privacy checks pass. Cards with only a legacy website link cannot be

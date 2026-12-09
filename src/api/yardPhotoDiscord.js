@@ -68,12 +68,36 @@ async function getDiscord(fetcher, config, path) {
   return result.json();
 }
 
-function hasNoOtherAdministrator(guild, bot) {
-  // Administrators bypass channel denies. A managed role for this exact bot is the only exception.
-  return Array.isArray(guild.roles) && guild.roles.length > 0 && guild.roles.every((role) =>
-    /^\d+$/.test(role.permissions || '') && (
-      (BigInt(role.permissions) & 8n) === 0n || (role.managed === true && role.tags?.bot_id === bot)
-    ));
+function otherAdministratorRoles(guild, config) {
+  if (!Array.isArray(guild.roles) || !guild.roles.length || !guild.roles.every((role) =>
+    ID.test(role?.id || '') && /^\d+$/.test(role.permissions || ''))) return null;
+  return new Set(guild.roles.filter((role) => (BigInt(role.permissions) & 8n) !== 0n &&
+    !(role.managed === true && role.tags?.bot_id === config.bot)).map(({ id }) => id));
+}
+
+async function hasOnlyReviewAdministrators(fetcher, guild, config) {
+  // Channel overwrites cannot deny a member with Administrator.
+  const roles = otherAdministratorRoles(guild, config);
+  if (!roles || roles.has(config.guild)) return false;
+  if (!roles.size) return true;
+  const route = `/guilds/${config.guild}/members?limit=1000`;
+  let after = '0';
+  for (let page = 0; page < 4; page++) {
+    const members = await getDiscord(fetcher, config, `${route}&after=${after}`);
+    if (!Array.isArray(members) || members.length > 1000 || !members.every(validMember)) return false;
+    for (const { user, roles: memberRoles } of members) {
+      if (user.id !== config.owner && user.id !== config.bot && memberRoles.some((role) => roles.has(role))) return false;
+    }
+    if (members.length < 1000) return true;
+    const last = members.reduce((max, { user }) => BigInt(user.id) > BigInt(max) ? user.id : max, after);
+    if (last === after) return false;
+    after = last;
+  }
+  return false; // An incomplete membership check cannot establish privacy.
+}
+
+function validMember(member) {
+  return ID.test(member?.user?.id || '') && Array.isArray(member.roles) && member.roles.every((role) => ID.test(role));
 }
 
 async function verifiedTarget(fetcher, config, target, inline = false) {
@@ -87,8 +111,9 @@ async function verifiedTarget(fetcher, config, target, inline = false) {
     return user?.id === config.bot && user.bot === true && guild?.id === config.guild &&
       guild.owner_id === config.owner && isExpectedCategory(category, config) &&
       isExpectedChannel(channel, config, target) && (!inline || (
-        target === config.submitted && hasNoOtherAdministrator(guild, config.bot) &&
-        channel.permission_overwrites.find((rule) => rule.id === config.bot)?.allow === BOT_REVIEW_ALLOW
+        target === config.submitted &&
+        channel.permission_overwrites.find((rule) => rule.id === config.bot)?.allow === BOT_REVIEW_ALLOW &&
+        await hasOnlyReviewAdministrators(fetcher, guild, config)
       ));
   } catch {
     return false;
@@ -190,16 +215,36 @@ function sameAttachedSet(posted, buttons, requestId, count) {
 
 async function refreshReview(fetcher, config, store, record) {
   if (!config.canReview || !config.previewKey || record.status !== 'submitted' ||
-      !(await verifiedTarget(fetcher, config, config.submitted, true))) return;
+      !(await verifiedTarget(fetcher, config, config.submitted))) return;
   const id = store.discordReviewMessage(record.id);
   if (!id) return; // Never replace or duplicate an ambiguous initial send.
   const route = reviewPath(config, id);
   const posted = await getDiscord(fetcher, config, route);
   const buttons = postButtons(posted, config, id, record.id);
   if (!buttons) return;
+  await syncReviewCard(fetcher, config, store, record, posted, route, buttons);
+}
+
+async function withdrawInline(fetcher, config, store, requestId, route) {
+  const current = store.get(requestId);
+  if (!current || !(await verifiedTarget(fetcher, config, config.submitted))) return;
+  await discordRequest(fetcher, config, route,
+    { ...message(current, 'submitted', true), attachments: [] }, null, 'PATCH');
+}
+
+async function syncReviewCard(fetcher, config, store, record, posted, route, buttons) {
   const count = record.photos.length;
-  if (sameAttachedSet(posted, buttons, record.id, count)) return;
+  if (sameAttachedSet(posted, buttons, record.id, count)) {
+    if (!(await verifiedTarget(fetcher, config, config.submitted, true))) {
+      await withdrawInline(fetcher, config, store, record.id, route);
+    }
+    return;
+  }
   const files = await loadInline(fetcher, config, record);
+  if (!files && posted.attachments?.length && !(await verifiedTarget(fetcher, config, config.submitted, true))) {
+    await withdrawInline(fetcher, config, store, record.id, route);
+    return;
+  }
   const latest = store.get(record.id);
   if (!files || latest?.status !== 'submitted' || latest.photos.length !== count) return;
 

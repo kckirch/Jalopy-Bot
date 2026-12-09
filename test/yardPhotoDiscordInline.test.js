@@ -10,9 +10,12 @@ test('Discord uploads actual images to the original private review message and k
   const ids = new Set();
   let id;
   let reads = 0;
-  const roles = [{ permissions: '1024' }];
+  const adminRole = '2'.repeat(18);
+  const unrelatedBot = '8'.repeat(18);
+  const roles = [{ id: adminRole, permissions: '8' }];
+  let members = [{ user: { id: unrelatedBot, bot: true }, roles: [adminRole] }];
   const discord = discordFixture({
-    roles,
+    roles, members: () => members,
     configuration: { YARD_PHOTO_BETA_KEY: key, YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey,
       YARD_PHOTO_BETA_OWNER_DISCORD_ID: owner },
     drift: (route, value) => route === `/channels/${discord.submitted}` ? {
@@ -37,11 +40,10 @@ test('Discord uploads actual images to the original private review message and k
     assert.equal((await commit()).status, 200);
     return commit;
   }
-  roles.push({ permissions: '8' });
   await commitPhoto();
   assert.equal(reads, 0);
   assert.equal(discord.posts[1].files, undefined);
-  roles.pop();
+  members = [{ user: { id: owner }, roles: [adminRole] }];
   const handler = createYardPhotoReviewHandler({
     env: { ...discord.env, YARD_PHOTO_BETA_PREVIEW_KEY: derivePreviewKey(key), INVENTORY_API_PORT: String(port) },
     fetcher: (url, options) => url.startsWith('http://127.0.0.1:') ? fetch(url, options) : discord.fetcher(url, options),
@@ -58,6 +60,15 @@ test('Discord uploads actual images to the original private review message and k
   assert.deepEqual(edit.files, [bytes, bytes]);
   assert.deepEqual(edit.payload.embeds.map(({ image }) => image.url),
     ['attachment://yard-photo-1.webp', 'attachment://yard-photo-2.webp']);
+  members.push({ user: { id: unrelatedBot, bot: true }, roles: [adminRole] });
+  assert.equal((await retry()).status, 200);
+  const withdrawn = discord.edits[1];
+  assert.equal(withdrawn.route, edit.route);
+  assert.deepEqual(withdrawn.payload.attachments, []);
+  assert.deepEqual(withdrawn.payload.components[0].components.map(({ label }) => label), ['Review photos']);
+  members.pop();
+  assert.equal((await retry()).status, 200);
+  assert.deepEqual(discord.edits[2].files, [bytes, bytes]);
   assert.match(await runDiscordInteraction(ui, `approve:${id}:1`), /submission may have changed/);
   ui.payload = edit.payload;
   assert.equal(await runDiscordInteraction(ui, `approve:${id}:2`), 'Photos accepted. They remain private.');
@@ -69,7 +80,7 @@ test('Discord uploads actual images to the original private review message and k
 test('inline review posts actual WebP on the first safe notification', async (t) => {
   const bytes = Buffer.from('RIFF0000WEBPfixture');
   const discord = discordFixture({
-    roles: [{ permissions: '1024' }],
+    roles: [{ id: '2'.repeat(18), permissions: '1024' }],
     configuration: { YARD_PHOTO_BETA_KEY: key, YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey },
     drift: (route, value) => route === `/channels/${discord.submitted}` ? {
       ...value, permission_overwrites: value.permission_overwrites.map((rule) =>
@@ -86,4 +97,37 @@ test('inline review posts actual WebP on the first safe notification', async (t)
   assert.deepEqual(post.files, [bytes]);
   assert.equal(post.payload.embeds[0].image.url, 'attachment://yard-photo-1.webp');
   assert.deepEqual(post.payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
+});
+
+test('administrator check follows pagination and fails closed on incomplete or inaccessible membership', async () => {
+  const { readConfig, verifiedTarget } = require('../src/api/yardPhotoDiscord');
+  const adminRole = '2'.repeat(18);
+  const firstPage = Array.from({ length: 1000 }, (_, index) => ({
+    user: { id: String(10000000000000000n + BigInt(index)) },
+    roles: [],
+  }));
+  const end = firstPage.at(-1).user.id;
+  let mode = 'owner';
+  let reads = 0;
+  const discord = discordFixture({
+    roles: [{ id: adminRole, permissions: '8' }],
+    members: (query) => {
+      reads++;
+      assert.equal(query.get('limit'), '1000');
+      if (query.get('after') === '0') return firstPage;
+      assert.equal(query.get('after'), end);
+      if (mode === 'inaccessible') throw new Error('Guild Members access denied');
+      if (mode === 'incomplete') return firstPage;
+      return [{ user: { id: mode === 'owner' ? owner : '8'.repeat(18) }, roles: [adminRole] }];
+    },
+    drift: (route, value) => route === `/channels/${discord.submitted}` ? {
+      ...value, permission_overwrites: value.permission_overwrites.map((rule) =>
+        rule.type === 1 ? { ...rule, allow: '1166352' } : rule),
+    } : value,
+  });
+  const config = readConfig(discord.env, owner);
+  const verified = () => verifiedTarget(discord.fetcher, config, discord.submitted, true);
+  assert.equal(await verified(), true);
+  assert.equal(reads, 2);
+  for (mode of ['other', 'incomplete', 'inaccessible']) assert.equal(await verified(), false);
 });
