@@ -1,10 +1,11 @@
 const { yardEmbedStyle } = require('../config/yards');
 
 const API = 'https://discord.com/api/v10';
-const { IDS: ID, decisionButton, reviewKey } = require('./yardPhotoDiscordReviewPolicy');
+const { IDS: ID, reviewButton, reviewKey } = require('./yardPhotoDiscordReviewPolicy');
 // @everyone: View Channel + Connect. Bot: those plus scoped Manage Channels and text delivery.
 const EVERYONE_DENY = '1049600';
 const BOT_ALLOW = '1133584';
+const BOT_REVIEW_ALLOW = '1166352'; // Same exact grants plus Attach Files.
 
 function readConfig(env, owner, apiKey) {
   if (env.YARD_PHOTO_BETA_DISCORD_ENABLED !== 'true') return null;
@@ -21,19 +22,19 @@ function readConfig(env, owner, apiKey) {
   return { ...config, token: env.TOKEN, canReview: Boolean(reviewKey(env, apiKey)) };
 }
 
-function hasExactOverwrites(channel, { guild, bot }) {
+function hasExactOverwrites(channel, { guild, bot }, allowAttachments = false) {
   const overwrites = channel.permission_overwrites;
   if (!Array.isArray(overwrites) || overwrites.length !== 2) return false;
   return overwrites.some((rule) =>
     rule.id === guild && rule.type === 0 && rule.allow === '0' && rule.deny === EVERYONE_DENY) &&
     overwrites.some((rule) =>
-      rule.id === bot && rule.type === 1 && rule.allow === BOT_ALLOW && rule.deny === '0');
+      rule.id === bot && rule.type === 1 && (rule.allow === BOT_ALLOW || (allowAttachments && rule.allow === BOT_REVIEW_ALLOW)) && rule.deny === '0');
 }
 
 function isExpectedChannel(channel, config, target) {
   return channel?.id === target && channel.guild_id === config.guild &&
     channel.type === 0 && channel.parent_id === config.category &&
-    hasExactOverwrites(channel, config);
+    hasExactOverwrites(channel, config, target === config.submitted);
 }
 
 function isExpectedCategory(category, config) {
@@ -80,7 +81,7 @@ function plain(value) {
 
 function message({ id, listing, photos }, event, canReview) {
   const requested = event === 'requested';
-  const url = new URL(requested ? '/yard-photo-beta' : '/yard-photo-beta/moderate', 'https://www.jalopybot.com');
+  const url = new URL('/yard-photo-beta', 'https://www.jalopybot.com');
   url.searchParams.set('requestId', id);
   const title = [listing.year, listing.make, listing.model].map(plain).filter(Boolean).join(' ').slice(0, 256);
   const yard = yardEmbedStyle(listing.yardName);
@@ -100,11 +101,8 @@ function message({ id, listing, photos }, event, canReview) {
       fields,
       footer: { text: 'Listing #' + listing.vehicleId },
     }],
-    components: [{
-      type: 1,
-      components: [{ type: 2, style: 5, label: requested ? 'Add photos' : 'Review photos', url: url.href },
-        ...(!requested && canReview ? [decisionButton(id, 'approve'), decisionButton(id, 'reject')] : [])],
-    }],
+    components: requested ? [{ type: 1, components: [{ type: 2, style: 5, label: 'Add photos', url: url.href }] }]
+      : canReview ? [{ type: 1, components: [reviewButton(id, 'inspect')] }] : [],
     allowed_mentions: { parse: [] },
   };
 }

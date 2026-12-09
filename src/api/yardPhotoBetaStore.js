@@ -90,10 +90,13 @@ function createYardPhotoBetaStore(db, owner) {
       updated_at = CURRENT_TIMESTAMP WHERE request_id = ? AND event = ? AND outcome = 'sending'`).run(outcome, id, event),
     recordDiscordReview: (id, messageId) => db.prepare(
       'INSERT INTO yard_photo_discord_reviews VALUES (?, ?)').run(id, messageId),
-    reviewDiscord: (id, messageId, decision) => atomic(db, () => {
+    reviewDiscord: (id, messageId, decision, photoCount) => atomic(db, () => {
       if (!db.prepare('SELECT 1 FROM yard_photo_discord_reviews WHERE request_id = ? AND message_id = ?')
         .get(id, messageId)) return null;
-      return reviewRequest(db, id, decision, get) ?? get(id);
+      const current = get(id);
+      if (!current || decision === 'inspect' || current.status !== 'submitted') return current;
+      if (current.photos.length !== photoCount) return null;
+      return reviewRequest(db, id, decision, get);
     }),
     review: (id, decision) => reviewRequest(db, id, decision, get),
   };
