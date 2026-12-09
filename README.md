@@ -387,9 +387,17 @@ configured owner and bot, category/child linkage, and the exact two private
 overwrites: everyone denied View Channel/Connect, and only this bot granted
 View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
 Message History. The review channel alone permits the bot Attach Files for
-owner-only ephemeral previews. Discord guild owners/administrators inherently bypass these
-overwrites. Request notices link to the public upload page. Submitted-photo
-notices open **Review photos** inside Discord, with no website review link.
+native image attachments. Discord guild owners and administrators inherently
+bypass channel overwrites. If any unauthorized member has Administrator, if assignments
+cannot be verified, or if the media cannot be attached, the bot does not attach
+photos to a channel post. Where the private channel itself is verified, the
+owner can still use **Review photos** for ephemeral previews. Request notices
+link to the public upload page; review notices never use a website review link.
+Only with explicit owner approval for this exact server and review channel,
+set `YARD_PHOTO_BETA_DISCORD_INLINE_ADMIN_READER=<guild>/<review-channel>/235148962103951360`
+on both services to allow the verified Carl-bot account as an existing reader.
+This does not change Discord roles or let Carl-bot make review decisions.
+No other account can be configured as an exception.
 
 Set the same unique `YARD_PHOTO_BETA_DISCORD_REVIEW_KEY` (at least 32 characters,
 distinct from other keys and the bot token) on the API and bot on the same host.
@@ -400,11 +408,16 @@ Set only that derived key in the Discord bot: lowercase hex HMAC-SHA256 of
 `YARD_PHOTO_BETA_KEY` (matching the website's `YARD_PHOTO_BOT_KEY`). Never
 copy the underlying API key into the Discord bot process.
 On each click the bot checks the owner, the approved private channel and the
-original bot message. The previews appear only to the owner in the Discord
-interaction; images are never attached to the channel message. The card shows
-**Accept** and **Reject** for the exact set previewed and clears both buttons
-after saving. Existing cards with prior native buttons open
-the preview on first click. Cards with only a legacy website link cannot be
+original bot message. The original private review post displays the sanitized
+WebP uploads inline, with **Accept** and **Reject** on that same message for
+the exact attachment count. Additional uploads update that message, not a new
+notification. Upload retries also clear any prior inline photos when access
+can no longer be verified and the original post can still be safely identified.
+Permission changes outside a review action are not monitored; do not grant
+Administrator to unrelated members while photos are pending. A completed decision removes the attachments and buttons from the
+message; it cannot recall a copy that was already downloaded. Existing cards
+with native buttons can load the attachments in place using **Review photos**
+when the same attachment privacy checks pass. Cards with only a legacy website link cannot be
 reviewed from that link; reconcile pending card IDs without reposting final
 decisions or exposing photos in another channel.
 
