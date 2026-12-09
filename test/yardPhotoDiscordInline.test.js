@@ -131,3 +131,32 @@ test('administrator check follows pagination and fails closed on incomplete or i
   assert.equal(reads, 2);
   for (mode of ['other', 'incomplete', 'inaccessible']) assert.equal(await verified(), false);
 });
+
+test('Carl-bot exception is opt-in for the exact server and review channel and cannot match a spoofed name', async () => {
+  const { readConfig, verifiedTarget } = require('../src/api/yardPhotoDiscord');
+  const carl = '235148962103951360';
+  const admin = '2'.repeat(18);
+  let members = [{ user: { id: carl, bot: true }, roles: [admin] }];
+  const discord = discordFixture({
+    roles: [{ id: admin, permissions: '8' }],
+    members: () => members,
+    drift: (route, value) => route === `/channels/${discord.submitted}` ? {
+      ...value, permission_overwrites: value.permission_overwrites.map((rule) =>
+        rule.type === 1 ? { ...rule, allow: '1166352' } : rule),
+    } : value,
+  });
+  const verified = (optIn) => verifiedTarget(discord.fetcher, readConfig({
+    ...discord.env, YARD_PHOTO_BETA_DISCORD_INLINE_ADMIN_READER: optIn,
+  }, owner), discord.submitted, true);
+  const approved = `${discord.guild}/${discord.submitted}/${carl}`;
+  assert.equal(await verified(undefined), false);
+  assert.equal(await verified(`${discord.guild}/${discord.requested}/${carl}`), false);
+  assert.equal(await verified(`${discord.guild}/${discord.submitted}/${'8'.repeat(18)}`), false);
+  assert.equal(await verified(approved), true);
+  members.push({ user: { id: '8'.repeat(18) }, roles: [admin] });
+  assert.equal(await verified(approved), false);
+  members = [{ user: { id: '8'.repeat(18), username: 'Carl-bot', bot: true }, roles: [admin] }];
+  assert.equal(await verified(approved), false);
+  members = [{ user: { id: carl }, roles: [admin] }];
+  assert.equal(await verified(approved), false);
+});

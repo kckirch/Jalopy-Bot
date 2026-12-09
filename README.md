@@ -388,11 +388,16 @@ overwrites: everyone denied View Channel/Connect, and only this bot granted
 View Channel/Connect, Manage Channels, Send Messages, Embed Links, and Read
 Message History. The review channel alone permits the bot Attach Files for
 native image attachments. Discord guild owners and administrators inherently
-bypass channel overwrites. If any other member has Administrator, if assignments
+bypass channel overwrites. If any unauthorized member has Administrator, if assignments
 cannot be verified, or if the media cannot be attached, the bot does not attach
 photos to a channel post. Where the private channel itself is verified, the
 owner can still use **Review photos** for ephemeral previews. Request notices
 link to the public upload page; review notices never use a website review link.
+Only with explicit owner approval for this exact server and review channel,
+set `YARD_PHOTO_BETA_DISCORD_INLINE_ADMIN_READER=<guild>/<review-channel>/235148962103951360`
+on both services to allow the verified Carl-bot account as an existing reader.
+This does not change Discord roles or let Carl-bot make review decisions.
+No other account can be configured as an exception.
 
 Set the same unique `YARD_PHOTO_BETA_DISCORD_REVIEW_KEY` (at least 32 characters,
 distinct from other keys and the bot token) on the API and bot on the same host.

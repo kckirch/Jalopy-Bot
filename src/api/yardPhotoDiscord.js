@@ -8,6 +8,7 @@ const { derivePreviewKey, previewPhotos, imageEmbeds } = require('./yardPhotoDis
 const EVERYONE_DENY = '1049600';
 const BOT_ALLOW = '1133584';
 const BOT_REVIEW_ALLOW = '1166352'; // Same exact grants plus Attach Files.
+const CARL_BOT = '235148962103951360';
 
 function readConfig(env, owner, apiKey) {
   if (env.YARD_PHOTO_BETA_DISCORD_ENABLED !== 'true') return null;
@@ -21,7 +22,10 @@ function readConfig(env, owner, apiKey) {
   };
   if (!Object.values(config).every((id) => ID.test(id || '')) ||
     new Set(Object.values(config)).size !== 6 || typeof env.TOKEN !== 'string' || !env.TOKEN.trim()) return null;
-  return { ...config, token: env.TOKEN, canReview: Boolean(reviewKey(env, apiKey)) };
+  // Explicit opt-in for this one known Discord bot, limited to the configured guild and review channel.
+  const approvedAdminBot = env.YARD_PHOTO_BETA_DISCORD_INLINE_ADMIN_READER === `${config.guild}/${config.submitted}/${CARL_BOT}`
+    ? CARL_BOT : null;
+  return { ...config, token: env.TOKEN, canReview: Boolean(reviewKey(env, apiKey)), approvedAdminBot };
 }
 
 function hasExactOverwrites(channel, { guild, bot }, allowAttachments = false) {
@@ -86,7 +90,7 @@ async function hasOnlyReviewAdministrators(fetcher, guild, config) {
     const members = await getDiscord(fetcher, config, `${route}&after=${after}`);
     if (!Array.isArray(members) || members.length > 1000 || !members.every(validMember)) return false;
     for (const { user, roles: memberRoles } of members) {
-      if (user.id !== config.owner && user.id !== config.bot && memberRoles.some((role) => roles.has(role))) return false;
+      if (memberRoles.some((role) => roles.has(role)) && !isExpectedAdministrator(user, config)) return false;
     }
     if (members.length < 1000) return true;
     const last = members.reduce((max, { user }) => BigInt(user.id) > BigInt(max) ? user.id : max, after);
@@ -94,6 +98,11 @@ async function hasOnlyReviewAdministrators(fetcher, guild, config) {
     after = last;
   }
   return false; // An incomplete membership check cannot establish privacy.
+}
+
+function isExpectedAdministrator(user, config) {
+  return user.id === config.owner || user.id === config.bot ||
+    (user.bot === true && user.id === config.approvedAdminBot);
 }
 
 function validMember(member) {
