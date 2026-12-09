@@ -1,7 +1,7 @@
 const { yardEmbedStyle } = require('../config/yards');
 
 const API = 'https://discord.com/api/v10';
-const { IDS: ID, decisions, finalStatuses, reviewButton, reviewKey } = require('./yardPhotoDiscordReviewPolicy');
+const { IDS: ID, decisions, finalStatuses, reviewButton, reviewKey, decisionComponents } = require('./yardPhotoDiscordReviewPolicy');
 // @everyone: View Channel + Connect. Bot: those plus scoped Manage Channels and text delivery.
 const { derivePreviewKey, previewPhotos, imageEmbeds } = require('./yardPhotoDiscordMedia');
 
@@ -159,16 +159,15 @@ function message({ id, listing, photos, status }, event, canReview, files) {
   };
   return {
     embeds: files?.length ? imageEmbeds(embed, files) : [embed],
-    components: messageComponents(requested, url, id, canReview && !finished, files?.length),
+    components: messageComponents(requested, url, id, canReview && !finished),
     allowed_mentions: { parse: [] },
   };
 }
 
-function messageComponents(requested, url, id, canReview, count) {
+function messageComponents(requested, url, id, canReview) {
   if (requested) return [{ type: 1, components: [{ type: 2, style: 5, label: 'Add photos', url: url.href }] }];
   if (!canReview) return [];
-  return [{ type: 1, components: [reviewButton(id, 'inspect'),
-    ...(count ? decisions.map((action) => reviewButton(id, action, count)) : [])] }];
+  return [{ type: 1, components: [reviewButton(id, 'inspect')] }];
 }
 
 async function loadInline(fetcher, config, record) {
@@ -188,7 +187,8 @@ function postButtons(post, config, id, requestId) {
   if (!ID.test(id || '') || post?.id !== id || post.channel_id !== config.submitted || post.author?.id !== config.bot) return null;
   const buttons = Array.isArray(post.components)
     ? post.components.flatMap((row) => Array.isArray(row?.components) ? row.components : []) : [];
-  return buttons.some((button) => button?.custom_id === reviewButton(requestId, 'inspect').custom_id) ? buttons : null;
+  return hasInspect(buttons, requestId) || [1, 2, 3].some((count) => hasDecisions(buttons, requestId, count))
+    ? buttons : null;
 }
 
 async function deliver(fetcher, config, store, record, event) {
@@ -201,7 +201,7 @@ async function deliver(fetcher, config, store, record, event) {
     const result = await discordRequest(fetcher, config, `/channels/${target}/messages`,
       message(record, event, config.canReview, files), files);
     if (result.ok) {
-      if (event === 'submitted' && config.canReview && !await recordReview(result, store, record.id, config)) return 'uncertain';
+      if (event === 'submitted' && config.canReview && !await recordReview(fetcher, result, store, record.id, config, files?.length)) return 'uncertain';
       return 'sent';
     }
     return result.status >= 500 ? 'uncertain' : 'rejected';
@@ -210,22 +210,39 @@ async function deliver(fetcher, config, store, record, event) {
   }
 }
 
-async function recordReview(result, store, requestId, config) {
+async function recordReview(fetcher, result, store, requestId, config, count) {
   const posted = await result.json();
   if (!ID.test(posted?.id || '') || posted.channel_id !== config.submitted || posted.author?.id !== config.bot) return false;
   store.recordDiscordReview(requestId, posted.id);
+  if (count) await finalizeInline(fetcher, config, store, requestId, reviewPath(config, posted.id), posted, count);
   return true;
 }
 
 function inlinePhotoCount(posted) {
   // Discord does not list files referenced by embeds in the message's attachments array.
-  return Math.max(posted.attachments?.length ?? 0, (posted.embeds ?? []).filter(({ image }) =>
+  return Math.max(posted?.attachments?.length ?? posted?.attachments?.size ?? 0, (posted?.embeds ?? []).filter(({ image }) =>
     typeof image?.url === 'string' && /(?:attachment:\/\/|\/)yard-photo-[1-3]\.webp(?:\?|$)/.test(image.url)).length);
 }
 
-function sameAttachedSet(posted, buttons, requestId, count) {
-  return inlinePhotoCount(posted) === count && decisions.every((action) =>
-    buttons.some((button) => button?.custom_id === reviewButton(requestId, action, count).custom_id));
+function hasInspect(buttons, requestId) {
+  return buttons.some((button) => button?.custom_id === reviewButton(requestId, 'inspect').custom_id);
+}
+
+function hasDecisions(buttons, requestId, count) {
+  return decisions.every((action) => buttons.some((button) =>
+    button?.custom_id === reviewButton(requestId, action, count).custom_id));
+}
+
+async function finalizeInline(fetcher, config, store, requestId, route, posted, count) {
+  if (!postButtons(posted, config, route.split('/').at(-1), requestId) ||
+      inlinePhotoCount(posted) !== count) return; // Keep Review photos if Discord did not confirm all files.
+  const current = store.get(requestId);
+  if (current?.status !== 'submitted' || current.photos.length !== count) return;
+  try {
+    await discordRequest(fetcher, config, route, { components: decisionComponents(requestId, count) }, null, 'PATCH');
+  } finally {
+    await clearResolved(fetcher, config, store.get(requestId), route);
+  }
 }
 
 async function refreshReview(fetcher, config, store, record) {
@@ -249,14 +266,16 @@ async function withdrawInline(fetcher, config, store, requestId, route) {
 
 async function syncReviewCard(fetcher, config, store, record, posted, route, buttons) {
   const count = record.photos.length;
-  if (sameAttachedSet(posted, buttons, record.id, count)) {
+  if (inlinePhotoCount(posted) === count) {
     if (!(await verifiedTarget(fetcher, config, config.submitted, true))) {
       await withdrawInline(fetcher, config, store, record.id, route);
+    } else if (hasInspect(buttons, record.id) || !hasDecisions(buttons, record.id, count)) {
+      await finalizeInline(fetcher, config, store, record.id, route, posted, count);
     }
     return;
   }
   const files = await loadInline(fetcher, config, record);
-  if (!files && inlinePhotoCount(posted) && !(await verifiedTarget(fetcher, config, config.submitted, true))) {
+  if (!files && (inlinePhotoCount(posted) || !hasInspect(buttons, record.id))) {
     await withdrawInline(fetcher, config, store, record.id, route);
     return;
   }
@@ -264,15 +283,19 @@ async function syncReviewCard(fetcher, config, store, record, posted, route, but
   if (!files || latest?.status !== 'submitted' || latest.photos.length !== count) return;
 
   try {
-    await discordRequest(fetcher, config, route, message(record, 'submitted', true, files), files, 'PATCH');
+    const edited = await discordRequest(fetcher, config, route, message(record, 'submitted', true, files), files, 'PATCH');
+    if (edited.ok) await finalizeInline(fetcher, config, store, record.id, route, await edited.json(), count);
   } finally {
     // A button can resolve the record from the separate bot process while the edit is in flight.
     // Clear photos/buttons if a completed edit could have raced the decision.
-    const current = store.get(record.id);
-    if (finalStatuses.has(current?.status)) {
-      await discordRequest(fetcher, config, route,
-        { ...message(current, 'submitted', false), attachments: [] }, null, 'PATCH');
-    }
+    await clearResolved(fetcher, config, store.get(record.id), route);
+  }
+}
+
+async function clearResolved(fetcher, config, current, route) {
+  if (finalStatuses.has(current?.status)) {
+    await discordRequest(fetcher, config, route,
+      { ...message(current, 'submitted', false), attachments: [] }, null, 'PATCH');
   }
 }
 
@@ -303,4 +326,4 @@ function createYardPhotoDiscordNotifier({ env, owner, apiKey, store, fetcher = f
   };
 }
 
-module.exports = { createYardPhotoDiscordNotifier, readConfig, verifiedTarget };
+module.exports = { createYardPhotoDiscordNotifier, readConfig, verifiedTarget, inlinePhotoCount };

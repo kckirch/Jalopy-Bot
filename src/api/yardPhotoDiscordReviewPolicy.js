@@ -20,4 +20,9 @@ function reviewButton(id, action, photoCount) {
   };
 }
 
-module.exports = { IDS, UUID, prefix, decisions, finalStatuses, reviewKey, reviewButton };
+function decisionComponents(id, photoCount, preview = false) {
+  const buttons = decisions.map((action) => reviewButton(id, action, photoCount));
+  return [{ type: 1, components: preview ? [reviewButton(id, 'inspect'), ...buttons] : buttons }];
+}
+
+module.exports = { IDS, UUID, prefix, decisions, finalStatuses, reviewKey, reviewButton, decisionComponents };

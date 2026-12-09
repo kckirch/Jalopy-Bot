@@ -1,7 +1,7 @@
 const { MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { imageEmbeds, previewPhotos } = require('../../api/yardPhotoDiscordMedia');
-const { readConfig, verifiedTarget } = require('../../api/yardPhotoDiscord');
-const { IDS, UUID, finalStatuses, prefix, decisions, reviewKey, reviewButton } = require('../../api/yardPhotoDiscordReviewPolicy');
+const { readConfig, verifiedTarget, inlinePhotoCount } = require('../../api/yardPhotoDiscord');
+const { IDS, UUID, finalStatuses, prefix, decisions, reviewKey, decisionComponents } = require('../../api/yardPhotoDiscordReviewPolicy');
 
 const forbidden = 'Only the server owner can review from the private photo channel.';
 const unavailable = 'This review isn’t available in Discord right now. No decision was saved.';
@@ -56,19 +56,20 @@ async function showPreview(interaction, fetcher, env, choice, result, config) {
   try {
     const files = await previewPhotos(fetcher, env.YARD_PHOTO_BETA_PREVIEW_KEY, choice.requestId, result.photos);
     const count = files.length;
-    const buttons = [reviewButton(choice.requestId, 'inspect'), ...decisions.map((action) =>
-      reviewButton(choice.requestId, action, count))];
-    const card = reviewCard(interaction.message, count, 'Ready to review', [{ type: 1, components: buttons }]);
+    const card = reviewCard(interaction.message, count, 'Ready to review', decisionComponents(choice.requestId, count, true));
     if (await verifiedTarget(fetcher, config, config.submitted, true)) {
-      await interaction.message.edit({ ...card, embeds: imageEmbeds(card.embeds[0] ?? {}, files), files });
-      await interaction.editReply('Photos are attached to the original review post. Use Accept or Reject there.');
-    } else {
-      await interaction.editReply({
-        content: 'Only you can see these previews. Use Accept or Reject on the review card.',
-        embeds: imageEmbeds({}, files), files,
-      });
-      await interaction.message.edit(card);
+      const saved = await interaction.message.edit({ ...card, embeds: imageEmbeds(card.embeds[0] ?? {}, files), files });
+      if (saved?.id === interaction.message.id && inlinePhotoCount(saved) === count) {
+        await interaction.message.edit({ components: decisionComponents(choice.requestId, count) });
+        await interaction.editReply('Photos are attached to the original review post. Use Accept or Reject there.');
+        return;
+      }
     }
+    await interaction.editReply({
+      content: 'Only you can see these previews. Use Accept or Reject on the review card.',
+      embeds: imageEmbeds({}, files), files,
+    });
+    await interaction.message.edit(card);
   } catch {
     await interaction.editReply({
       content: 'Couldn’t open the review. No decision was saved. Try Review photos again.',
@@ -98,7 +99,7 @@ async function completeReview(interaction, fetcher, env, key, choice, config) {
   try {
     result = await requestReview(fetcher, env, key, choice, interaction.message.id);
   } catch {
-    await interaction.editReply('Couldn’t confirm the decision. Select Review photos to check the current status.');
+    await interaction.editReply('Couldn’t confirm the decision. Check the latest review card before trying again.');
     return;
   }
   if (choice.action === 'inspect' && result?.status === 'submitted' && Array.isArray(result.photos) &&
@@ -108,7 +109,7 @@ async function completeReview(interaction, fetcher, env, key, choice, config) {
   }
   if (!finalStatuses.has(result?.status) || !Number.isSafeInteger(result.photoCount)) {
     await interaction.editReply(choice.action === 'inspect' ? unavailable :
-      'No decision was saved. Select Review photos again; the submission may have changed.');
+      'No decision was saved. Check the latest review card; the submission may have changed.');
     return;
   }
 

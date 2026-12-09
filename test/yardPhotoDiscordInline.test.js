@@ -50,11 +50,12 @@ test('Discord uploads actual images to the original private review message and k
   });
   const ui = { handler, discord, bytes, payload: discord.posts[1].payload };
   assert.match(await runDiscordInteraction(ui, `inspect:${id}`), /attached to the original review post/);
+  assert.deepEqual(ui.payload.components[0].components.map(({ label }) => label), ['Accept', 'Reject']);
   const retry = await commitPhoto();
   assert.equal((await retry()).status, 200);
   assert.equal(discord.posts.length, 2);
   assert.equal(discord.posts[0].files, undefined);
-  assert.equal(discord.edits.length, 1);
+  assert.equal(discord.edits.length, 2);
   const edit = discord.edits[0];
   assert.equal(edit.route, `/channels/${discord.submitted}/messages/${discordMessageId}`);
   assert.deepEqual(edit.files, [bytes, bytes]);
@@ -62,24 +63,28 @@ test('Discord uploads actual images to the original private review message and k
     ['attachment://yard-photo-1.webp', 'attachment://yard-photo-2.webp']);
   members.push({ user: { id: unrelatedBot, bot: true }, roles: [adminRole] });
   assert.equal((await retry()).status, 200);
-  const withdrawn = discord.edits[1];
+  const decisions = discord.edits[1];
+  assert.deepEqual(Object.keys(decisions.payload), ['components']);
+  assert.deepEqual(decisions.payload.components[0].components.map(({ label }) => label), ['Accept', 'Reject']);
+  const withdrawn = discord.edits[2];
   assert.equal(withdrawn.route, edit.route);
   assert.deepEqual(withdrawn.payload.attachments, []);
   assert.deepEqual(withdrawn.payload.components[0].components.map(({ label }) => label), ['Review photos']);
   members.pop();
   assert.equal((await retry()).status, 200);
-  assert.deepEqual(discord.edits[2].files, [bytes, bytes]);
+  assert.deepEqual(discord.edits[3].files, [bytes, bytes]);
   assert.match(await runDiscordInteraction(ui, `approve:${id}:1`), /submission may have changed/);
-  ui.payload = edit.payload;
+  ui.payload = { ...edit.payload, ...decisions.payload };
   assert.equal(await runDiscordInteraction(ui, `approve:${id}:2`), 'Photos accepted. They remain private.');
   assert.deepEqual(ui.payload.attachments, []);
   assert.deepEqual(ui.payload.components, []);
   assert.equal(ui.payload.embeds[0].image, undefined);
 });
 
-test('inline review posts actual WebP on the first safe notification', async (t) => {
+for (const dropInline of [false, true]) test(`inline review hides Review photos only when Discord confirms the first WebP: ${!dropInline}`, async (t) => {
   const bytes = Buffer.from('RIFF0000WEBPfixture');
   const discord = discordFixture({
+    dropInline,
     roles: [{ id: '2'.repeat(18), permissions: '1024' }],
     configuration: { YARD_PHOTO_BETA_KEY: key, YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey },
     drift: (route, value) => route === `/channels/${discord.submitted}` ? {
@@ -96,7 +101,15 @@ test('inline review posts actual WebP on the first safe notification', async (t)
   assert.equal(post.route, `/channels/${discord.submitted}/messages`);
   assert.deepEqual(post.files, [bytes]);
   assert.equal(post.payload.embeds[0].image.url, 'attachment://yard-photo-1.webp');
-  assert.deepEqual(post.payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
+  assert.deepEqual(post.payload.components[0].components.map(({ label }) => label), ['Review photos']);
+  if (dropInline) {
+    assert.equal(discord.edits.length, 0);
+  } else {
+    assert.equal(discord.edits.length, 1);
+    const edit = discord.edits[0];
+    assert.deepEqual(Object.keys(edit.payload), ['components']);
+    assert.deepEqual(edit.payload.components[0].components.map(({ label }) => label), ['Accept', 'Reject']);
+  }
 });
 
 test('administrator check follows pagination and fails closed on incomplete or inaccessible membership', async () => {
