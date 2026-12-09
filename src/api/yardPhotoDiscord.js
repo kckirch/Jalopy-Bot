@@ -1,8 +1,10 @@
 const { yardEmbedStyle } = require('../config/yards');
 
 const API = 'https://discord.com/api/v10';
-const { IDS: ID, reviewButton, reviewKey } = require('./yardPhotoDiscordReviewPolicy');
+const { IDS: ID, decisions, finalStatuses, reviewButton, reviewKey } = require('./yardPhotoDiscordReviewPolicy');
 // @everyone: View Channel + Connect. Bot: those plus scoped Manage Channels and text delivery.
+const { derivePreviewKey, previewPhotos, imageEmbeds } = require('./yardPhotoDiscordMedia');
+
 const EVERYONE_DENY = '1049600';
 const BOT_ALLOW = '1133584';
 const BOT_REVIEW_ALLOW = '1166352'; // Same exact grants plus Attach Files.
@@ -42,13 +44,21 @@ function isExpectedCategory(category, config) {
     category.type === 4 && hasExactOverwrites(category, config);
 }
 
-function discordRequest(fetcher, config, path, payload) {
+function discordRequest(fetcher, config, path, payload, files, method = payload ? 'POST' : 'GET') {
+  const headers = { Authorization: `Bot ${config.token}` };
+  let body;
+  if (files?.length) {
+    body = new FormData();
+    body.set('payload_json', JSON.stringify({ ...payload, attachments: files.map(({ name }, id) => ({ id, filename: name })) }));
+    files.forEach(({ attachment, name }, id) => body.set(`files[${id}]`, new Blob([attachment], { type: 'image/webp' }), name));
+  } else if (payload) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(payload);
+  }
   return fetcher(`${API}${path}`, {
-    method: payload ? 'POST' : 'GET',
-    headers: { Authorization: `Bot ${config.token}`, 'Content-Type': 'application/json' },
-    ...(payload ? { body: JSON.stringify(payload) } : {}),
+    method, headers, body,
     redirect: 'error',
-    signal: AbortSignal.timeout(1800),
+    signal: AbortSignal.timeout(files?.length ? 4000 : 1800),
   });
 }
 
@@ -58,7 +68,15 @@ async function getDiscord(fetcher, config, path) {
   return result.json();
 }
 
-async function verifiedTarget(fetcher, config, target) {
+function hasNoOtherAdministrator(guild, bot) {
+  // Administrators bypass channel denies. A managed role for this exact bot is the only exception.
+  return Array.isArray(guild.roles) && guild.roles.length > 0 && guild.roles.every((role) =>
+    /^\d+$/.test(role.permissions || '') && (
+      (BigInt(role.permissions) & 8n) === 0n || (role.managed === true && role.tags?.bot_id === bot)
+    ));
+}
+
+async function verifiedTarget(fetcher, config, target, inline = false) {
   try {
     const [user, guild, category, channel] = await Promise.all([
       getDiscord(fetcher, config, '/users/@me'),
@@ -68,7 +86,10 @@ async function verifiedTarget(fetcher, config, target) {
     ]);
     return user?.id === config.bot && user.bot === true && guild?.id === config.guild &&
       guild.owner_id === config.owner && isExpectedCategory(category, config) &&
-      isExpectedChannel(channel, config, target);
+      isExpectedChannel(channel, config, target) && (!inline || (
+        target === config.submitted && hasNoOtherAdministrator(guild, config.bot) &&
+        channel.permission_overwrites.find((rule) => rule.id === config.bot)?.allow === BOT_REVIEW_ALLOW
+      ));
   } catch {
     return false;
   }
@@ -79,7 +100,7 @@ function plain(value) {
     .replace(/[\\\x60*_~|<>]/g, (character) => '\\' + character);
 }
 
-function message({ id, listing, photos }, event, canReview) {
+function message({ id, listing, photos, status }, event, canReview, files) {
   const requested = event === 'requested';
   const url = new URL('/yard-photo-beta', 'https://www.jalopybot.com');
   url.searchParams.set('requestId', id);
@@ -93,31 +114,60 @@ function message({ id, listing, photos }, event, canReview) {
   ];
   if (Number.isFinite(seen)) fields.push({ name: 'First seen', value: '<t:' + seen + ':d>', inline: true });
   if (!requested) fields.push({ name: 'Photos', value: String(photos.length), inline: true });
+  const finished = finalStatuses.has(status);
+  if (finished) fields.push({ name: 'Review status', value: status === 'approved' ? 'Accepted' : 'Rejected', inline: true });
+  const embed = {
+    author: { name: requested ? 'Yard photo request' : 'Yard photos ready for review' },
+    title: title || 'Vehicle listing',
+    color: yard.color,
+    fields,
+    footer: { text: 'Listing #' + listing.vehicleId },
+  };
   return {
-    embeds: [{
-      author: { name: requested ? 'Yard photo request' : 'Yard photos ready for review' },
-      title: title || 'Vehicle listing',
-      color: yard.color,
-      fields,
-      footer: { text: 'Listing #' + listing.vehicleId },
-    }],
-    components: requested ? [{ type: 1, components: [{ type: 2, style: 5, label: 'Add photos', url: url.href }] }]
-      : canReview ? [{ type: 1, components: [reviewButton(id, 'inspect')] }] : [],
+    embeds: files?.length ? imageEmbeds(embed, files) : [embed],
+    components: messageComponents(requested, url, id, canReview && !finished, files?.length),
     allowed_mentions: { parse: [] },
   };
+}
+
+function messageComponents(requested, url, id, canReview, count) {
+  if (requested) return [{ type: 1, components: [{ type: 2, style: 5, label: 'Add photos', url: url.href }] }];
+  if (!canReview) return [];
+  return [{ type: 1, components: [reviewButton(id, 'inspect'),
+    ...(count ? decisions.map((action) => reviewButton(id, action, count)) : [])] }];
+}
+
+async function loadInline(fetcher, config, record) {
+  if (!config.previewKey || !config.canReview ||
+      !(await verifiedTarget(fetcher, config, config.submitted, true))) return null;
+  try {
+    const files = await previewPhotos(fetcher, config.previewKey, record.id, record.photos);
+    return (await verifiedTarget(fetcher, config, config.submitted, true)) ? files : null;
+  } catch {
+    return null;
+  }
+}
+
+const reviewPath = (config, id) => `/channels/${config.submitted}/messages/${id}`;
+
+function postButtons(post, config, id, requestId) {
+  if (!ID.test(id || '') || post?.id !== id || post.channel_id !== config.submitted || post.author?.id !== config.bot) return null;
+  const buttons = Array.isArray(post.components)
+    ? post.components.flatMap((row) => Array.isArray(row?.components) ? row.components : []) : [];
+  return buttons.some((button) => button?.custom_id === reviewButton(requestId, 'inspect').custom_id) ? buttons : null;
 }
 
 async function deliver(fetcher, config, store, record, event) {
   const target = config[event];
   if (!(await verifiedTarget(fetcher, config, target))) return 'skipped_unverified';
   try {
-    const result = await discordRequest(fetcher, config, `/channels/${target}/messages`, message(record, event, config.canReview));
+    const files = event === 'submitted' ? await loadInline(fetcher, config, record) : null;
+    if (!files && event === 'submitted' && config.canReview && config.previewKey &&
+        !(await verifiedTarget(fetcher, config, target))) return 'skipped_unverified';
+    const result = await discordRequest(fetcher, config, `/channels/${target}/messages`,
+      message(record, event, config.canReview, files), files);
     if (result.ok) {
-      if (event === 'submitted' && config.canReview) {
-        const posted = await result.json();
-        if (!ID.test(posted?.id || '') || posted.channel_id !== target || posted.author?.id !== config.bot) return 'uncertain';
-        store.recordDiscordReview(record.id, posted.id);
-      }
+      if (event === 'submitted' && config.canReview && !await recordReview(result, store, record.id, config)) return 'uncertain';
       return 'sent';
     }
     return result.status >= 500 ? 'uncertain' : 'rejected';
@@ -126,19 +176,70 @@ async function deliver(fetcher, config, store, record, event) {
   }
 }
 
-function createYardPhotoDiscordNotifier({ env, owner, apiKey, store, fetcher = fetch }) {
-  const config = readConfig(env, owner, apiKey);
-  if (!config) return undefined;
-  return async (id, event) => {
-    try {
-      const record = store.get(id);
-      if (!record || !store.claimNotification(id, event)) return;
-      const outcome = await deliver(fetcher, config, store, record, event);
-      store.finishNotification(id, event, outcome);
-    } catch {
-      // The request is already saved. Never send again on unrecorded/ambiguous outcomes.
-      console.error('[yard-photo-beta] could not record Discord notification outcome');
+async function recordReview(result, store, requestId, config) {
+  const posted = await result.json();
+  if (!ID.test(posted?.id || '') || posted.channel_id !== config.submitted || posted.author?.id !== config.bot) return false;
+  store.recordDiscordReview(requestId, posted.id);
+  return true;
+}
+
+function sameAttachedSet(posted, buttons, requestId, count) {
+  return posted.attachments?.length === count && decisions.every((action) =>
+    buttons.some((button) => button?.custom_id === reviewButton(requestId, action, count).custom_id));
+}
+
+async function refreshReview(fetcher, config, store, record) {
+  if (!config.canReview || !config.previewKey || record.status !== 'submitted' ||
+      !(await verifiedTarget(fetcher, config, config.submitted, true))) return;
+  const id = store.discordReviewMessage(record.id);
+  if (!id) return; // Never replace or duplicate an ambiguous initial send.
+  const route = reviewPath(config, id);
+  const posted = await getDiscord(fetcher, config, route);
+  const buttons = postButtons(posted, config, id, record.id);
+  if (!buttons) return;
+  const count = record.photos.length;
+  if (sameAttachedSet(posted, buttons, record.id, count)) return;
+  const files = await loadInline(fetcher, config, record);
+  const latest = store.get(record.id);
+  if (!files || latest?.status !== 'submitted' || latest.photos.length !== count) return;
+
+  try {
+    await discordRequest(fetcher, config, route, message(record, 'submitted', true, files), files, 'PATCH');
+  } finally {
+    // A button can resolve the record from the separate bot process while the edit is in flight.
+    // Clear photos/buttons if a completed edit could have raced the decision.
+    const current = store.get(record.id);
+    if (finalStatuses.has(current?.status)) {
+      await discordRequest(fetcher, config, route,
+        { ...message(current, 'submitted', false), attachments: [] }, null, 'PATCH');
     }
+  }
+}
+
+function createYardPhotoDiscordNotifier({ env, owner, apiKey, store, fetcher = fetch }) {
+  const base = readConfig(env, owner, apiKey);
+  if (!base) return undefined;
+  const config = { ...base, previewKey: derivePreviewKey(env.YARD_PHOTO_BETA_KEY) };
+  const active = new Map();
+  return (id, event) => {
+    const previous = active.get(id) ?? Promise.resolve();
+    const current = previous.then(async () => {
+      try {
+        const record = store.get(id);
+        if (!record) return;
+        if (store.claimNotification(id, event)) {
+          const outcome = await deliver(fetcher, config, store, record, event);
+          store.finishNotification(id, event, outcome);
+        } else if (event === 'submitted') {
+          await refreshReview(fetcher, config, store, record);
+        }
+      } catch {
+        // The request is already saved. Never send again on unrecorded/ambiguous outcomes.
+        console.error('[yard-photo-beta] could not record Discord notification outcome');
+      }
+    });
+    active.set(id, current);
+    return current.finally(() => { if (active.get(id) === current) active.delete(id); });
   };
 }
 
