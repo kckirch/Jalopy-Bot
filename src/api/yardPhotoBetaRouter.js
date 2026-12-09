@@ -166,20 +166,22 @@ function authenticate(request, ownerKey, submissionKey) {
   return typeof client === 'string' && /^[a-f0-9]{64}$/.test(client) ? { client } : null;
 }
 
+function validateDiscordReview(body) {
+  const inspect = body?.decision === 'inspect';
+  const fields = inspect ? ['decision', 'messageId'] : ['decision', 'messageId', 'photoCount'];
+  if (!hasFields(body, fields) || typeof body.messageId !== 'string' || !IDS.test(body.messageId)) return false;
+  return inspect || (decisions.includes(body.decision) && Number.isInteger(body.photoCount) &&
+    body.photoCount >= 1 && body.photoCount <= 3);
+}
+
 async function discordReview({ request, response, id, store }) {
   const body = await readObject(request);
-  const inspect = body?.decision === 'inspect';
-  if (!UUID.test(id) || !hasFields(body, inspect ? ['decision', 'messageId'] : ['decision', 'messageId', 'photoCount']) ||
-    (!inspect && (!decisions.includes(body.decision) || !Number.isInteger(body.photoCount) ||
-      body.photoCount < 1 || body.photoCount > 3)) ||
-    typeof body.messageId !== 'string' || !IDS.test(body.messageId)) {
-    return error(response, 400, 'Invalid Discord review');
-  }
+  if (!UUID.test(id) || !validateDiscordReview(body)) return error(response, 400, 'Invalid Discord review');
   const result = store.reviewDiscord(id, body.messageId, body.decision, body.photoCount);
   if (finalStatuses.has(result?.status)) {
     return send(response, 200, { status: result.status, photoCount: result.photos.length });
   }
-  if (inspect && result?.status === 'submitted') {
+  if (body.decision === 'inspect' && result?.status === 'submitted') {
     return send(response, 200, { status: result.status, photos: result.photos.map(({ id, bytes }) => ({ id, bytes })) });
   }
   return error(response, 409, 'This review message is no longer current');

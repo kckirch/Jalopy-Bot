@@ -70,46 +70,32 @@ function reviewCard(message, count, outcome, components) {
   return { embeds, components, attachments: [], allowedMentions: { parse: [] } };
 }
 
-async function completeReview(interaction, fetcher, env, key, choice) {
-  let result;
+async function showPreview(interaction, fetcher, env, choice, result) {
+  if (interaction.appPermissions && !interaction.appPermissions.has(PermissionFlagsBits.AttachFiles)) {
+    await interaction.editReply('The bot needs Attach Files in this private channel to show previews. No decision was saved.');
+    return;
+  }
   try {
-    result = await requestReview(fetcher, env, key, choice, interaction.message.id);
+    const files = await Promise.all(result.photos.map((photo, index) => previewPhoto(fetcher, env.YARD_PHOTO_BETA_PREVIEW_KEY,
+      choice.requestId, photo, index)));
+    const count = files.length;
+    const buttons = [reviewButton(choice.requestId, 'inspect'), ...decisions.map((action) =>
+      reviewButton(choice.requestId, action, count))];
+    await interaction.editReply({
+      content: 'Only you can see these previews. Use Accept or Reject on the review card.',
+      embeds: [{ image: { url: `attachment://${files[0].name}` } }], files,
+    });
+    await interaction.message.edit(reviewCard(interaction.message, count, 'Ready to review',
+      [{ type: 1, components: buttons }]));
   } catch {
-    await interaction.editReply('Couldn’t confirm the decision. Select Review photos to check the current status.');
-    return;
+    await interaction.editReply({
+      content: 'Couldn’t open the review. No decision was saved. Try Review photos again.',
+      attachments: [], embeds: [],
+    });
   }
-  if (choice.action === 'inspect' && result?.status === 'submitted' && Array.isArray(result.photos) &&
-    result.photos.length >= 1 && result.photos.length <= 3) {
-    if (interaction.appPermissions && !interaction.appPermissions.has(PermissionFlagsBits.AttachFiles)) {
-      await interaction.editReply('The bot needs Attach Files in this private channel to show previews. No decision was saved.');
-      return;
-    }
-    try {
-      const files = await Promise.all(result.photos.map((photo, index) => previewPhoto(fetcher, env.YARD_PHOTO_BETA_PREVIEW_KEY,
-        choice.requestId, photo, index)));
-      const count = files.length;
-      const buttons = [reviewButton(choice.requestId, 'inspect'), ...decisions.map((action) =>
-        reviewButton(choice.requestId, action, count))];
-      await interaction.editReply({
-        content: 'Only you can see these previews. Use Accept or Reject on the review card.',
-        embeds: [{ image: { url: `attachment://${files[0].name}` } }], files,
-      });
-      await interaction.message.edit(reviewCard(interaction.message, count, 'Ready to review',
-        [{ type: 1, components: buttons }]));
-    } catch {
-      await interaction.editReply({
-        content: 'Couldn’t open the review. No decision was saved. Try Review photos again.',
-        attachments: [], embeds: [],
-      });
-    }
-    return;
-  }
-  if (!finalStatuses.has(result?.status) || !Number.isSafeInteger(result.photoCount)) {
-    await interaction.editReply(choice.action === 'inspect' ? unavailable :
-      'No decision was saved. Select Review photos again; the submission may have changed.');
-    return;
-  }
+}
 
+async function closeReviewCard(interaction, result, choice) {
   const accepted = result.status === 'approved';
   const outcome = accepted ? 'Accepted' : 'Rejected';
   const matched = accepted === (choice.action === 'approve');
@@ -125,6 +111,33 @@ async function completeReview(interaction, fetcher, env, key, choice) {
   await interaction.editReply(confirmation);
 }
 
+async function completeReview(interaction, fetcher, env, key, choice) {
+  let result;
+  try {
+    result = await requestReview(fetcher, env, key, choice, interaction.message.id);
+  } catch {
+    await interaction.editReply('Couldn’t confirm the decision. Select Review photos to check the current status.');
+    return;
+  }
+  if (choice.action === 'inspect' && result?.status === 'submitted' && Array.isArray(result.photos) &&
+      result.photos.length >= 1 && result.photos.length <= 3) {
+    await showPreview(interaction, fetcher, env, choice, result);
+    return;
+  }
+  if (!finalStatuses.has(result?.status) || !Number.isSafeInteger(result.photoCount)) {
+    await interaction.editReply(choice.action === 'inspect' ? unavailable :
+      'No decision was saved. Select Review photos again; the submission may have changed.');
+    return;
+  }
+
+  await closeReviewCard(interaction, result, choice);
+}
+
+function isReviewOwner(interaction, config) {
+  return interaction.user?.id === config.owner && interaction.guildId === config.guild &&
+    interaction.channelId === config.submitted;
+}
+
 function createYardPhotoReviewHandler({ env = process.env, fetcher = fetch } = {}) {
   const active = new Set();
   return async (interaction) => {
@@ -132,12 +145,11 @@ function createYardPhotoReviewHandler({ env = process.env, fetcher = fetch } = {
     const reply = (content) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
     const key = reviewKey(env);
     const config = readConfig(env, env.YARD_PHOTO_BETA_OWNER_DISCORD_ID);
-    if (!config || !key || !(/^[a-f0-9]{64}$/).test(env.YARD_PHOTO_BETA_PREVIEW_KEY || '')) {
+    if (!config || !key || !/^[a-f0-9]{64}$/.test(env.YARD_PHOTO_BETA_PREVIEW_KEY)) {
       await reply(unavailable);
       return true;
     }
-    if (interaction.user?.id !== config.owner || interaction.guildId !== config.guild ||
-      interaction.channelId !== config.submitted) {
+    if (!isReviewOwner(interaction, config)) {
       await reply(forbidden);
       return true;
     }

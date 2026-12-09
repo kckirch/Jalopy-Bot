@@ -382,6 +382,35 @@ test('released uploads retain both budgets; aged quota entries permit retry', as
   await cycle(anon);
 });
 
+async function runDiscordInteraction(context, action, { user = owner, messageId = discordMessageId, channelId = context.discord.submitted, author = context.discord.bot, canAttach = true, stale = context.payload } = {}) {
+  const { discord, handler, bytes } = context;
+  const replies = [];
+  await handler({
+    isButton: () => true, guildId: discord.guild, channelId, user: { id: user },
+    appPermissions: { has: () => canAttach },
+    customId: `yard-photo-review:${action}`,
+    reply: async ({ content, flags }) => { assert.equal(flags, MessageFlags.Ephemeral); replies.push(content); },
+    deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
+    editReply: async (message) => {
+      for (const file of message.files || []) assert.deepEqual(file.attachment, bytes);
+      if (message.files?.length) assert.equal(message.embeds[0].image.url, 'attachment://yard-photo-1.webp');
+      replies.push(message.content || message);
+    },
+    message: {
+      id: messageId, channelId, author: { id: author, bot: true },
+      components: stale.components.map((row) => ({ toJSON: () => structuredClone(row) })),
+      embeds: stale.embeds.map((embed) => ({ toJSON: () => structuredClone(embed) })),
+      edit: async (updated) => {
+        for (const file of updated.files || []) assert.deepEqual(file.attachment, bytes);
+        const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
+        assert.equal(wire.attachments.length, updated.files?.length || 0);
+        context.payload = wire;
+      },
+    },
+  });
+  return replies[0];
+}
+
 for (const decision of ['approve', 'reject']) {
   test(`Discord private preview and ${decision} use the owner, original card, and exact photo set`, async (t) => {
     let drift = false;
@@ -401,7 +430,7 @@ for (const decision of ['approve', 'reject']) {
       return photo.id;
     }
     const previewIds = new Set([await commitPhoto()]);
-    let payload = discord.posts[1].payload;
+    const payload = discord.posts[1].payload;
     assert.deepEqual(payload.components[0].components.map(({ label }) => label), ['Review photos']);
     assert.equal(payload.components[0].components[0].url, undefined);
     assert.equal(payload.embeds[0].image, undefined);
@@ -424,33 +453,8 @@ for (const decision of ['approve', 'reject']) {
         return discord.fetcher(url, options);
       },
     });
-    const run = async (action, { user = owner, messageId = discordMessageId, channelId = discord.submitted, author = discord.bot, canAttach = true, stale = payload } = {}) => {
-      const replies = [];
-      await handler({
-        isButton: () => true, guildId: discord.guild, channelId, user: { id: user },
-        appPermissions: { has: () => canAttach },
-        customId: `yard-photo-review:${action}`,
-        reply: async ({ content, flags }) => { assert.equal(flags, MessageFlags.Ephemeral); replies.push(content); },
-        deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
-        editReply: async (message) => {
-          for (const file of message.files || []) assert.deepEqual(file.attachment, bytes);
-          if (message.files?.length) assert.equal(message.embeds[0].image.url, 'attachment://yard-photo-1.webp');
-          replies.push(message.content || message);
-        },
-        message: {
-          id: messageId, channelId, author: { id: author, bot: true },
-          components: stale.components.map((row) => ({ toJSON: () => structuredClone(row) })),
-          embeds: stale.embeds.map((embed) => ({ toJSON: () => structuredClone(embed) })),
-          edit: async (updated) => {
-            for (const file of updated.files || []) assert.deepEqual(file.attachment, bytes);
-            const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
-            assert.equal(wire.attachments.length, updated.files?.length || 0);
-            payload = wire;
-          },
-        },
-      });
-      return replies[0];
-    };
+    const ui = { handler, discord, bytes, payload };
+    const run = (action, options) => runDiscordInteraction(ui, action, options);
     const readState = async () => (await (await call(`/${id}`)).json()).request.status;
     for (const options of [{ user: '2'.repeat(18) }, { channelId: discord.requested }, { author: '2'.repeat(18) }]) {
       assert.match(await run(`inspect:${id}`, options), /Only the server owner|isn’t available/);
@@ -466,22 +470,22 @@ for (const decision of ['approve', 'reject']) {
     assert.match(await run(`approve:${id}`, { stale: legacy }), /Only you can see these previews/);
     assert.equal(await readState(), 'submitted');
     assert.equal(reads, 1);
-    assert.deepEqual(payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
-    assert.equal(payload.embeds[0].image, undefined);
-    assert.deepEqual(payload.attachments, []);
-    const onePhotoCard = payload;
+    assert.deepEqual(ui.payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
+    assert.equal(ui.payload.embeds[0].image, undefined);
+    assert.deepEqual(ui.payload.attachments, []);
+    const onePhotoCard = ui.payload;
     previewIds.add(await commitPhoto());
     assert.match(await run(`${decision}:${id}:1`, { stale: onePhotoCard }), /submission may have changed/);
     assert.equal(await readState(), 'submitted');
     assert.match(await run(`inspect:${id}`), /Only you can see these previews/);
     assert.equal(reads, 3);
-    const beforeDecision = payload;
+    const beforeDecision = ui.payload;
     const savedState = decision === 'approve' ? 'approved' : 'rejected';
     assert.match(await run(`${decision}:${id}:2`), new RegExp(decision === 'approve' ? 'remain private' : 'Photos rejected'));
     assert.equal(await readState(), savedState);
-    assert.deepEqual(payload.attachments, []);
-    assert.equal(payload.embeds[0].image, undefined);
-    assert.deepEqual(payload.components, []);
+    assert.deepEqual(ui.payload.attachments, []);
+    assert.equal(ui.payload.embeds[0].image, undefined);
+    assert.deepEqual(ui.payload.components, []);
     assert.match(await run(`inspect:${id}`, { stale: beforeDecision }), /Already/);
     const headers = (credential) => ({ 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': credential });
     for (const credential of [key, submissionKey, apiKey]) {
