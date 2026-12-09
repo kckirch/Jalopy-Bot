@@ -217,8 +217,14 @@ async function recordReview(result, store, requestId, config) {
   return true;
 }
 
+function inlinePhotoCount(posted) {
+  // Discord does not list files referenced by embeds in the message's attachments array.
+  return Math.max(posted.attachments?.length ?? 0, (posted.embeds ?? []).filter(({ image }) =>
+    typeof image?.url === 'string' && /(?:attachment:\/\/|\/)yard-photo-[1-3]\.webp(?:\?|$)/.test(image.url)).length);
+}
+
 function sameAttachedSet(posted, buttons, requestId, count) {
-  return posted.attachments?.length === count && decisions.every((action) =>
+  return inlinePhotoCount(posted) === count && decisions.every((action) =>
     buttons.some((button) => button?.custom_id === reviewButton(requestId, action, count).custom_id));
 }
 
@@ -250,7 +256,7 @@ async function syncReviewCard(fetcher, config, store, record, posted, route, but
     return;
   }
   const files = await loadInline(fetcher, config, record);
-  if (!files && posted.attachments?.length && !(await verifiedTarget(fetcher, config, config.submitted, true))) {
+  if (!files && inlinePhotoCount(posted) && !(await verifiedTarget(fetcher, config, config.submitted, true))) {
     await withdrawInline(fetcher, config, store, record.id, route);
     return;
   }
