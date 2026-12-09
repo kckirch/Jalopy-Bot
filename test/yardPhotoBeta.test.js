@@ -14,6 +14,7 @@ const { createYardPhotoDiscordNotifier } = require('../src/api/yardPhotoDiscord'
 // Fake IDs with Discord's expected numeric shape; no real account identifiers.
 const { createYardPhotoReviewHandler } = require('../src/bot/handlers/yardPhotoReviewHandler');
 const { MessagePayload, MessageFlags } = require('discord.js');
+const previewKey = 'a'.repeat(64);
 const discordReviewKey = 'unique-fixture-discord-private-review-only-key';
 const discordMessageId = '9'.repeat(18);
 const owner = '1'.repeat(18);
@@ -257,9 +258,7 @@ test('Discord sends two private metadata notices total, despite request/commit r
   assert.deepEqual(requestNotice.components, [{ type: 1, components: [
     { type: 2, style: 5, label: 'Add photos', url: `https://www.jalopybot.com/yard-photo-beta?requestId=${id}` },
   ] }]);
-  assert.deepEqual(reviewNotice.components, [{ type: 1, components: [
-    { type: 2, style: 5, label: 'Review photos', url: `https://www.jalopybot.com/yard-photo-beta/moderate?requestId=${id}` },
-  ] }]);
+  assert.deepEqual(reviewNotice.components, []);
   assert.equal(outcome(photoDb, 'requested'), 'sent');
   assert.equal(outcome(photoDb, 'submitted'), 'sent');
 });
@@ -383,98 +382,116 @@ test('released uploads retain both budgets; aged quota entries permit retry', as
   await cycle(anon);
 });
 
-test('Discord review buttons authorize only the verified owner and reconcile the one saved review', async (t) => {
-  let drift = false;
-  const discord = discordFixture({
-    configuration: { YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey, YARD_PHOTO_BETA_OWNER_DISCORD_ID: owner },
-    drift: (route, value) => drift && route === `/channels/${discord.submitted}` ? { ...value, permission_overwrites: [] } : value,
-  });
-  const { call, port } = await fixture(t, true, discord);
-  const { request: { id } } = await (await call('', identity)).json();
-  const { photo } = await (await call(`/${id}/photos`, {})).json();
-  await call(`/${id}/photos/${photo.id}/commit`, { contentType: 'image/png', bytes: 30 });
-
-  const payload = discord.posts[1].payload;
-  assert.deepEqual(payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
-  assert.equal(payload.embeds[0].image, undefined);
-  assert.equal(payload.attachments, undefined);
-  let saves = 0;
-  const handler = createYardPhotoReviewHandler({
-    env: { ...discord.env, INVENTORY_API_PORT: String(port) },
-    fetcher: async (url, options) => {
-      if (new URL(url).hostname === '127.0.0.1') {
-        saves++;
-        return fetch(url, options);
-      }
-      return discord.fetcher(url, options);
+async function runDiscordInteraction(context, action, { user = owner, messageId = discordMessageId, channelId = context.discord.submitted, author = context.discord.bot, canAttach = true, stale = context.payload } = {}) {
+  const { discord, handler, bytes } = context;
+  const replies = [];
+  await handler({
+    isButton: () => true, guildId: discord.guild, channelId, user: { id: user },
+    appPermissions: { has: () => canAttach },
+    customId: `yard-photo-review:${action}`,
+    reply: async ({ content, flags }) => { assert.equal(flags, MessageFlags.Ephemeral); replies.push(content); },
+    deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
+    editReply: async (message) => {
+      for (const file of message.files || []) assert.deepEqual(file.attachment, bytes);
+      if (message.files?.length) assert.equal(message.embeds[0].image.url, 'attachment://yard-photo-1.webp');
+      replies.push(message.content || message);
+    },
+    message: {
+      id: messageId, channelId, author: { id: author, bot: true },
+      components: stale.components.map((row) => ({ toJSON: () => structuredClone(row) })),
+      embeds: stale.embeds.map((embed) => ({ toJSON: () => structuredClone(embed) })),
+      edit: async (updated) => {
+        for (const file of updated.files || []) assert.deepEqual(file.attachment, bytes);
+        const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
+        assert.equal(wire.attachments.length, updated.files?.length || 0);
+        context.payload = wire;
+      },
     },
   });
-  const makeInteraction = ({ decision = 'approve', requestId = id, user = owner, messageId = discordMessageId,
-    channelId = discord.submitted, author = discord.bot, failEdit = false } = {}) => {
-    const replies = [];
-    const edits = [];
-    const interaction = {
-      isButton: () => true, guildId: discord.guild, channelId, user: { id: user, administrator: true },
-      customId: `yard-photo-review:${decision}:${requestId}`,
-      reply: async ({ content, flags }) => {
-        assert.equal(flags, MessageFlags.Ephemeral);
-        replies.push(content);
+  return replies[0];
+}
+
+for (const decision of ['approve', 'reject']) {
+  test(`Discord private preview and ${decision} use the owner, original card, and exact photo set`, async (t) => {
+    let drift = false;
+    const discord = discordFixture({
+      configuration: { YARD_PHOTO_BETA_DISCORD_REVIEW_KEY: discordReviewKey, YARD_PHOTO_BETA_OWNER_DISCORD_ID: owner },
+      drift: (route, value) => route === `/channels/${discord.submitted}` ? {
+        ...value, permission_overwrites: drift ? [] : value.permission_overwrites.map((rule) =>
+          rule.type === 1 ? { ...rule, allow: '1166352' } : rule),
+      } : value,
+    });
+    const { call, port } = await fixture(t, true, discord);
+    const { request: { id } } = await (await call('', identity)).json();
+    const bytes = Buffer.from('RIFF0000WEBPfixture');
+    async function commitPhoto() {
+      const { photo } = await (await call(`/${id}/photos`, {})).json();
+      assert.equal((await call(`/${id}/photos/${photo.id}/commit`, { contentType: 'image/webp', bytes: bytes.length })).status, 200);
+      return photo.id;
+    }
+    const previewIds = new Set([await commitPhoto()]);
+    const payload = discord.posts[1].payload;
+    assert.deepEqual(payload.components[0].components.map(({ label }) => label), ['Review photos']);
+    assert.equal(payload.components[0].components[0].url, undefined);
+    assert.equal(payload.embeds[0].image, undefined);
+    let reads = 0;
+    let apiCalls = 0;
+    const handler = createYardPhotoReviewHandler({
+      env: { ...discord.env, YARD_PHOTO_BETA_PREVIEW_KEY: previewKey, INVENTORY_API_PORT: String(port) },
+      fetcher: async (url, options) => {
+        const target = new URL(url);
+        if (target.hostname === '127.0.0.1') { apiCalls++; return fetch(url, options); }
+        if (target.hostname === 'www.jalopybot.com') {
+          const photoId = target.pathname.split('/').at(-1);
+          assert.ok(previewIds.has(photoId));
+          assert.equal(target.pathname, `/api/yard-photo-beta/requests/${id}/photos/${photoId}`);
+          assert.equal(options.headers['X-Yard-Photo-Preview-Key'], previewKey);
+          assert.equal(options.redirect, 'error');
+          reads++;
+          return new Response(bytes, { headers: { 'Content-Type': 'image/webp' } });
+        }
+        return discord.fetcher(url, options);
       },
-      deferReply: async ({ flags }) => assert.equal(flags, MessageFlags.Ephemeral),
-      editReply: async (content) => replies.push(content),
-      message: {
-        id: messageId, channelId, author: { id: author, bot: true },
-        components: payload.components.map((row) => ({ toJSON: () => structuredClone(row) })),
-        embeds: payload.embeds.map((embed) => ({ toJSON: () => structuredClone(embed) })),
-        edit: async (updated) => {
-          if (failEdit) throw new Error('Discord message no longer available');
-          // Run the exact data through discord.js message edit serialization.
-          const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
-          edits.push(wire);
-        },
-      },
-    };
-    return { interaction, replies, edits };
-  };
-  for (const params of [{ user: '2'.repeat(18) }, { channelId: discord.requested }, { requestId: 'invalid' },
-    { author: '2'.repeat(18) }, { requestId: '6cdd9937-f3a1-463b-bb85-d34ea63144fd' }]) {
-    const blocked = makeInteraction(params);
-    assert.equal(await handler(blocked.interaction), true);
-    assert.equal(blocked.replies.length, 1);
-    assert.equal(blocked.edits.length, 0);
-  }
-  drift = true;
-  await handler(makeInteraction().interaction);
-  assert.equal(saves, 0);
-  drift = false;
-
-  const stale = makeInteraction({ messageId: '8'.repeat(18) });
-  await handler(stale.interaction);
-  assert.match(stale.replies[0], /isn’t available/);
-  assert.equal(stale.edits.length, 0);
-  assert.equal((await (await call(`/${id}`)).json()).request.status, 'submitted');
-
-  const a = makeInteraction();
-  const b = makeInteraction({ decision: 'reject' });
-  await Promise.all([handler(a.interaction), handler(b.interaction)]);
-  const { request: { status } } = await (await call(`/${id}`)).json();
-  const expected = status === 'approved' ? 'Accepted' : 'Rejected';
-  for (const { edits } of [a, b]) {
-    assert.equal(edits.length, 1);
-    assert.deepEqual(edits[0].components[0].components.map(({ disabled }) => disabled), [undefined, true, true]);
-    assert.equal(edits[0].embeds[0].fields.at(-1).value, expected);
-  }
-  assert.equal([a, b].filter(({ replies }) => replies[0].startsWith('Already')).length, 1);
-  const refreshFailed = makeInteraction({ decision: status === 'approved' ? 'approve' : 'reject', failEdit: true });
-  await handler(refreshFailed.interaction);
-  assert.match(refreshFailed.replies[0], /website shows the saved decision/);
-
-  const headers = (credential) => ({ 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': credential });
-  for (const credential of [key, submissionKey, apiKey]) {
-    assert.equal((await call(`/${id}/discord-review`, { decision: 'approve', messageId: discordMessageId },
-      { headers: headers(credential) })).status, 404);
-  }
-  assert.equal((await call(`/${id}`, undefined, { headers: headers(discordReviewKey) })).status, 404);
-  assert.equal((await call('/not-a-uuid/discord-review', { decision: 'reject', messageId: discordMessageId },
-    { headers: headers(discordReviewKey) })).status, 400);
-});
+    });
+    const ui = { handler, discord, bytes, payload };
+    const run = (action, options) => runDiscordInteraction(ui, action, options);
+    const readState = async () => (await (await call(`/${id}`)).json()).request.status;
+    for (const options of [{ user: '2'.repeat(18) }, { channelId: discord.requested }, { author: '2'.repeat(18) }]) {
+      assert.match(await run(`inspect:${id}`, options), /Only the server owner|isn’t available/);
+    }
+    drift = true;
+    assert.match(await run(`inspect:${id}`), /Only the server owner/);
+    drift = false;
+    assert.equal(apiCalls, 0);
+    assert.match(await run(`inspect:${id}`, { messageId: '8'.repeat(18) }), /isn’t available/);
+    assert.match(await run(`inspect:${id}`, { canAttach: false }), /Attach Files/);
+    assert.equal(reads, 0);
+    const legacy = { ...payload, components: [{ type: 1, components: [{ type: 2, style: 3, label: 'Accept', custom_id: `yard-photo-review:approve:${id}` }] }] };
+    assert.match(await run(`approve:${id}`, { stale: legacy }), /Only you can see these previews/);
+    assert.equal(await readState(), 'submitted');
+    assert.equal(reads, 1);
+    assert.deepEqual(ui.payload.components[0].components.map(({ label }) => label), ['Review photos', 'Accept', 'Reject']);
+    assert.equal(ui.payload.embeds[0].image, undefined);
+    assert.deepEqual(ui.payload.attachments, []);
+    const onePhotoCard = ui.payload;
+    previewIds.add(await commitPhoto());
+    assert.match(await run(`${decision}:${id}:1`, { stale: onePhotoCard }), /submission may have changed/);
+    assert.equal(await readState(), 'submitted');
+    assert.match(await run(`inspect:${id}`), /Only you can see these previews/);
+    assert.equal(reads, 3);
+    const beforeDecision = ui.payload;
+    const savedState = decision === 'approve' ? 'approved' : 'rejected';
+    assert.match(await run(`${decision}:${id}:2`), new RegExp(decision === 'approve' ? 'remain private' : 'Photos rejected'));
+    assert.equal(await readState(), savedState);
+    assert.deepEqual(ui.payload.attachments, []);
+    assert.equal(ui.payload.embeds[0].image, undefined);
+    assert.deepEqual(ui.payload.components, []);
+    assert.match(await run(`inspect:${id}`, { stale: beforeDecision }), /Already/);
+    const headers = (credential) => ({ 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': credential });
+    for (const credential of [key, submissionKey, apiKey]) {
+      assert.equal((await call(`/${id}/discord-review`, { decision: 'inspect', messageId: discordMessageId },
+        { headers: headers(credential) })).status, 404);
+    }
+    assert.equal((await call(`/${id}`, undefined, { headers: headers(discordReviewKey) })).status, 404);
+  });
+}

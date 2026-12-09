@@ -11,13 +11,13 @@ function reviewKey(env, apiKey = env.INVENTORY_API_KEY) {
     ? value : undefined;
 }
 
-function decisionButton(id, decision) {
+function reviewButton(id, action, photoCount) {
   return {
     type: 2,
-    style: decision === 'approve' ? 3 : 4,
-    custom_id: prefix + decision + ':' + id,
-    label: decision === 'approve' ? 'Accept' : 'Reject',
+    style: action === 'inspect' ? 1 : action === 'approve' ? 3 : 4,
+    custom_id: prefix + action + ':' + id + (photoCount ? ':' + photoCount : ''),
+    label: action === 'inspect' ? 'Review photos' : action === 'approve' ? 'Accept' : 'Reject',
   };
 }
 
-module.exports = { IDS, UUID, prefix, decisions, finalStatuses, reviewKey, decisionButton };
+module.exports = { IDS, UUID, prefix, decisions, finalStatuses, reviewKey, reviewButton };
