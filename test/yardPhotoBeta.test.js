@@ -105,11 +105,11 @@ test('exact active inventory tuple; duplicate create preserves one private reque
   assert.deepEqual(await (await call()).json(), { requests: [request] });
 });
 
-test('upload requires allocated key owner-side; commit bounds and private review are enforced', async (t) => {
+test('upload requires allocated key owner-side; commit bounds and the retired review route are enforced', async (t) => {
   const { call } = await fixture(t);
   const { request: { id } } = await (await call('', identity)).json();
   const record = `/${id}`;
-  assert.equal((await call(`${record}/review`, { decision: 'approve' })).status, 409);
+  assert.equal((await call(`${record}/review`, { decision: 'approve' })).status, 404);
   const first = await call(`${record}/photos`, {});
   assert.equal(first.status, 201);
   const { photo } = await first.json();
@@ -132,11 +132,9 @@ test('upload requires allocated key owner-side; commit bounds and private review
   assert.deepEqual(request.photos, [{ ...photo, ...upload }]);
   assert.equal(request.status, 'submitted');
   assert.equal((await call(`${record}/photos/${photo.id}`, undefined, { method: 'DELETE' })).status, 409);
-  const approval = await call(`${record}/review`, { decision: 'approve' });
-  assert.equal((await approval.json()).request.status, 'approved');
   assert.equal((await call(commit, upload)).status, 200);
   assert.equal((await call(commit, { ...upload, bytes: 31 })).status, 409);
-  assert.equal((await call(`${record}/review`, { decision: 'reject' })).status, 409);
+  assert.equal((await call(`${record}/review`, { decision: 'reject' })).status, 404);
 });
 
 test('inactive row blocks upload even when allocated before inventory changed', async (t) => {
@@ -331,9 +329,8 @@ test('anonymous service cannot read or review; allocation is bound to its pseudo
   assert.equal((await other(`${photoPath}/commit`, image)).status, 409);
   assert.deepEqual(await (await anon(`${photoPath}/commit`, image)).json(), { request: { id } });
   assert.equal((await anon(photoPath, undefined, 'DELETE')).status, 409);
-  assert.equal((await call(`/${id}/review`, { decision: 'approve' })).status, 200);
+  assert.equal((await call(`/${id}/review`, { decision: 'approve' })).status, 404);
   assert.deepEqual(await (await anon('', identity)).json(), { request: { id } });
-  assert.equal((await anon(`/${id}/photos`, {})).status, 409);
 });
 
 function addVehicles(db) {

@@ -6,7 +6,7 @@ const { IDS, UUID, decisions, finalStatuses } = require('./yardPhotoDiscordRevie
 
 const PREFIX = '/api/private/yard-photo-beta';
 const REQUESTS = `${PREFIX}/requests`;
-const ACTION = /^\/([a-f0-9-]{36})(?:\/(photos|review)(?:\/([a-f0-9-]{36})(\/commit)?)?)?$/;
+const ACTION = /^\/([a-f0-9-]{36})(?:\/(photos)(?:\/([a-f0-9-]{36})(\/commit)?)?)?$/;
 const TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const LIMIT = 5 * 1024 * 1024;
 
@@ -106,15 +106,6 @@ function reservePhoto(store, response, id, client) {
   return photo ? send(response, 201, { photo }) : error(response, 409, 'Request closed or photo limit reached');
 }
 
-async function review({ store, current, request, response }) {
-  const body = await readObject(request);
-  if (!hasFields(body, ['decision']) || !['approve', 'reject'].includes(body.decision)) {
-    return error(response, 400, 'Invalid review decision');
-  }
-  const updated = store.review(current.id, body.decision);
-  return updated ? send(response, 200, { request: updated }) : error(response, 409, 'No submitted photo to review or request already reviewed');
-}
-
 async function route(context) {
   const { pathname, request, response, store, client } = context;
   if (client && !submissionRoute(pathname, request.method)) return error(response, 404, 'Not found');
@@ -131,14 +122,10 @@ async function route(context) {
 
 function routeRecord(context, { id, action, photoId, commit }) {
   const { request, response, store } = context;
-  if (action === 'review' && photoId) return error(response, 404, 'Not found');
   const current = store.get(id);
   if (!current) return error(response, 404, 'Not found');
   if (request.method === 'GET' && !action) return send(response, 200, { request: current });
   if (action === 'photos') return dispatchPhotos({ ...context, current, photoId, commit });
-  if (request.method === 'POST' && action === 'review') {
-    return review({ store, current, request, response });
-  }
   return error(response, 405, 'Method not allowed');
 }
 
