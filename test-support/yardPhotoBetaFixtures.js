@@ -116,6 +116,13 @@ function discordFixture({ drift, postResult, configuration, inlineMedia, roles, 
       (options.method === 'POST' ? posts : edits).push(details);
       if (postResult && options.method === 'POST') return postResult();
       const post = { ...payload, id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } };
+      // Discord resolves inline attachment URLs into embed images and omits consumed files from attachments.
+      if (multipart) {
+        post.attachments = [];
+        post.embeds = payload.embeds.map((embed) => embed.image ? {
+          ...embed, image: { url: `https://cdn.discordapp.com/attachments/1/2/${embed.image.url.split('://')[1]}?synthetic=1` },
+        } : embed);
+      }
       messages.set(`/channels/${post.channel_id}/messages/${post.id}`, post);
       return Response.json(post, { status: options.method === 'POST' ? 201 : 200 });
     }
