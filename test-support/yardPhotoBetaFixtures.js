@@ -115,7 +115,7 @@ function discordFixture({ drift, postResult, configuration, inlineMedia, roles, 
       const details = { route, payload, ...(multipart ? { files } : {}) };
       (options.method === 'POST' ? posts : edits).push(details);
       if (postResult && options.method === 'POST') return postResult();
-      const post = { ...(messages.get(route) ?? {}), ...payload, id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } };
+      const post = { ...messages.get(route), ...payload, id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } };
       // Discord resolves inline attachment URLs into embed images and omits consumed files from attachments.
       if (multipart) resolveInlineEmbeds(post, payload, dropInline);
       messages.set(`/channels/${post.channel_id}/messages/${post.id}`, post);
