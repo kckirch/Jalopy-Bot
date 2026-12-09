@@ -63,7 +63,7 @@ async function fixture(t, enabled = true, discord) {
   return { db, photoDb, call, port: server.address().port };
 }
 
-function discordFixture({ drift, postResult, configuration, inlineMedia, roles, members } = {}) {
+function discordFixture({ drift, postResult, configuration, inlineMedia, roles, members, dropInline } = {}) {
   const guild = '3'.repeat(18);
   const category = '4'.repeat(18);
   const requested = '5'.repeat(18);
@@ -115,14 +115,9 @@ function discordFixture({ drift, postResult, configuration, inlineMedia, roles, 
       const details = { route, payload, ...(multipart ? { files } : {}) };
       (options.method === 'POST' ? posts : edits).push(details);
       if (postResult && options.method === 'POST') return postResult();
-      const post = { ...payload, id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } };
+      const post = { ...(messages.get(route) ?? {}), ...payload, id: discordMessageId, channel_id: route.split('/')[2], author: { id: bot } };
       // Discord resolves inline attachment URLs into embed images and omits consumed files from attachments.
-      if (multipart) {
-        post.attachments = [];
-        post.embeds = payload.embeds.map((embed) => embed.image ? {
-          ...embed, image: { url: `https://cdn.discordapp.com/attachments/1/2/${embed.image.url.split('://')[1]}?synthetic=1` },
-        } : embed);
-      }
+      if (multipart) resolveInlineEmbeds(post, payload, dropInline);
       messages.set(`/channels/${post.channel_id}/messages/${post.id}`, post);
       return Response.json(post, { status: options.method === 'POST' ? 201 : 200 });
     }
@@ -132,6 +127,13 @@ function discordFixture({ drift, postResult, configuration, inlineMedia, roles, 
     return Response.json(drift ? drift(route, result) : result);
   };
   return { env, fetcher, calls, posts, edits, requested, submitted, guild, bot };
+}
+
+function resolveInlineEmbeds(post, payload, dropInline) {
+  post.attachments = [];
+  post.embeds = payload.embeds.map((embed) => embed.image && !dropInline ? {
+    ...embed, image: { url: `https://cdn.discordapp.com/attachments/1/2/${embed.image.url.split('://')[1]}?synthetic=1` },
+  } : { ...embed, image: undefined });
 }
 
 async function runDiscordInteraction(context, action, { user = owner, messageId = discordMessageId, channelId = context.discord.submitted, author = context.discord.bot, canAttach = true, stale = context.payload } = {}) {
@@ -155,8 +157,9 @@ async function runDiscordInteraction(context, action, { user = owner, messageId 
       edit: async (updated) => {
         for (const file of updated.files || []) assert.deepEqual(file.attachment, bytes);
         const wire = new MessagePayload({ client: { options: { jsonTransformer: (value) => value } } }, updated).resolveBody().body;
-        assert.equal(wire.attachments.length, updated.files?.length || 0);
-        context.payload = wire;
+        if (updated.attachments || updated.files) assert.equal(wire.attachments.length, updated.files?.length || 0);
+        context.payload = { ...context.payload, ...Object.fromEntries(Object.entries(wire).filter(([, value]) => value !== undefined)) };
+        return { ...structuredClone(context.payload), id: messageId };
       },
     },
   });

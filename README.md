@@ -410,8 +410,10 @@ copy the underlying API key into the Discord bot process.
 On each click the bot checks the owner, the approved private channel and the
 original bot message. The original private review post displays the sanitized
 WebP uploads inline, with **Accept** and **Reject** on that same message for
-the exact attachment count. Additional uploads update that message, not a new
-notification. Upload retries also clear any prior inline photos when access
+the exact attachment count. Only **Accept** and **Reject** are shown once
+Discord confirms the inline images. **Review photos** remains the fallback
+without a confirmed inline image. Additional uploads update that message, not
+a new notification. Upload retries also clear any prior inline photos when access
 can no longer be verified and the original post can still be safely identified.
 Permission changes outside a review action are not monitored; do not grant
 Administrator to unrelated members while photos are pending. A completed decision removes the attachments and buttons from the
