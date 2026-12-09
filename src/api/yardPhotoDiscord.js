@@ -214,14 +214,7 @@ async function recordReview(fetcher, result, store, requestId, config, count) {
   const posted = await result.json();
   if (!ID.test(posted?.id || '') || posted.channel_id !== config.submitted || posted.author?.id !== config.bot) return false;
   store.recordDiscordReview(requestId, posted.id);
-  if (count) {
-    const route = reviewPath(config, posted.id);
-    try {
-      await finalizeInline(fetcher, config, store, requestId, route, posted, count);
-    } finally {
-      await clearResolved(fetcher, config, store.get(requestId), route);
-    }
-  }
+  if (count) await finalizeInline(fetcher, config, store, requestId, reviewPath(config, posted.id), posted, count);
   return true;
 }
 
@@ -245,7 +238,11 @@ async function finalizeInline(fetcher, config, store, requestId, route, posted, 
       inlinePhotoCount(posted) !== count) return; // Keep Review photos if Discord did not confirm all files.
   const current = store.get(requestId);
   if (current?.status !== 'submitted' || current.photos.length !== count) return;
-  await discordRequest(fetcher, config, route, { components: decisionComponents(requestId, count) }, null, 'PATCH');
+  try {
+    await discordRequest(fetcher, config, route, { components: decisionComponents(requestId, count) }, null, 'PATCH');
+  } finally {
+    await clearResolved(fetcher, config, store.get(requestId), route);
+  }
 }
 
 async function refreshReview(fetcher, config, store, record) {
