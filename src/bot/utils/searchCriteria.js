@@ -1,12 +1,12 @@
 const { vehicleMakes, reverseMakeAliases } = require('../../config/vehicleMakes');
 const { getExactModelToken, normalizeModelForLooseComparison, parseYearInput } = require('../../database/vehicleSearchNormalization');
-const { getSearchGroup, isSearchGroupFilter } = require('../../database/vehicleSearchGroups');
+const { getSearchGroup, isSearchGroupFilter, canonicalModelFilter, modelFilterMaxLength } = require('../../database/vehicleSearchGroups');
 
 function normalizeSearchCriteria({ make, model, yearRange, status }) {
   const normalizedMake = String(make || 'ANY').trim().toUpperCase();
   return {
     make: reverseMakeAliases[normalizedMake] || normalizedMake,
-    model: String(model || 'ANY').trim().toUpperCase(),
+    model: canonicalModelFilter(String(model || 'ANY').trim().toUpperCase()),
     yearRange: String(yearRange || 'ANY').trim().toUpperCase() || 'ANY',
     status: String(status || 'ACTIVE').trim().toUpperCase() || 'ACTIVE',
   };
@@ -14,7 +14,8 @@ function normalizeSearchCriteria({ make, model, yearRange, status }) {
 
 function validateSearchCriteria(criteria) {
   for (const field of ['make', 'model', 'yearRange']) {
-    if (criteria[field].length > 100) return { field, message: 'Keep each search field to 100 characters or fewer. Use Edit Search to shorten it.' };
+    const max = field === 'model' ? modelFilterMaxLength(criteria.model) : 100;
+    if (criteria[field].length > max) return { field, message: `Keep this search field to ${max} characters or fewer. Use Edit Search to shorten it.` };
   }
   if (criteria.make !== 'ANY' && !vehicleMakes.includes(criteria.make)) {
     return { field: 'make', message: 'That make is not recognized. Choose a suggested make below, or use Edit Search. Your other filters will be kept.' };
