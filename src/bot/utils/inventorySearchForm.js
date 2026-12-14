@@ -1,11 +1,13 @@
 const { LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { modelFilterMaxLength } = require('../../database/vehicleSearchGroups');
 const { SEARCH_LOCATION_CHOICES } = require('../locationChoices');
 
 const formId = 'inventory:search-form';
 function inventorySearchForm(customId = formId, criteria = {}, location = 'all') {
   const text = (id, label, placeholder, value) => {
-    const input = new TextInputBuilder().setCustomId(id).setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(String(value ?? '').includes(' ; EXCEPT: ') ? 2000 : 100).setPlaceholder(placeholder);
-    if (value && value !== 'ANY') input.setValue(value.slice(0, 100));
+    const max = id === 'model' ? modelFilterMaxLength(String(value || '')) : 100;
+    const input = new TextInputBuilder().setCustomId(id).setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(max).setPlaceholder(placeholder);
+    if (value && value !== 'ANY') input.setValue(value.slice(0, max));
     return new LabelBuilder().setLabel(label).setTextInputComponent(input);
   };
   const select = (id, label, choices, selected) => new LabelBuilder().setLabel(label).setStringSelectMenuComponent(
