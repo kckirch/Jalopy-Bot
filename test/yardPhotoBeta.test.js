@@ -356,3 +356,47 @@ for (const decision of ['approve', 'reject']) {
     assert.equal((await call(`/${id}`, undefined, { headers: headers(discordReviewKey) })).status, 404);
   });
 }
+
+test('signed-in direct contribution does not ask others, and only an actual commit queues review', async (t) => {
+  const discord = discordFixture();
+  const { call, photoDb } = await fixture(t, true, discord);
+  const options = { headers: { 'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'a'.repeat(64) } };
+  const other = { ...options, headers: { ...options.headers, 'X-Yard-Photo-Beta-Key': submissionKey } };
+  assert.equal((await call('/contribution', identity, other)).status, 404);
+  assert.equal((await call('/contribution', identity)).status, 404);
+  assert.equal((await call('/contribution', { ...identity, firstSeen: '2026-01-01 01:02:03' }, options)).status, 409);
+  const start = await call('/contribution', identity, options);
+  assert.equal(start.status, 201);
+  const result = await start.json();
+  assert.equal(result.mode, 'upload-only-v1');
+  const { request: { id } } = result;
+  assert.deepEqual(await (await call('/contribution', identity, options)).json(), result);
+  const pending = () => photoDb.prepare('SELECT event FROM yard_photo_notifications WHERE request_id=? ORDER BY event').all(id).map(({ event }) => event);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(discord.posts, []);
+  const allocated = await call(`/${id}/photos`, {});
+  assert.equal(allocated.status, 201);
+  const { photo } = await allocated.json();
+  assert.deepEqual(discord.posts, []);
+  const commit = `/${id}/photos/${photo.id}/commit`;
+  assert.equal((await call(commit, { contentType: 'image/png', bytes: 30 })).status, 200);
+  assert.equal((await call(commit, { contentType: 'image/png', bytes: 30 })).status, 200);
+  assert.deepEqual(pending(), ['submitted']);
+  assert.deepEqual(discord.posts.map(({ route }) => route), [`/channels/${discord.submitted}/messages`]);
+});
+
+test('an actual photo request can reuse an empty upload-only listing and ask once', async (t) => {
+  const discord = discordFixture();
+  const { call } = await fixture(t, true, discord);
+  const start = await call('/contribution', identity, { headers: {
+    'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'b'.repeat(64),
+  } });
+  assert.equal(start.status, 201);
+  const { request: { id } } = await start.json();
+  assert.deepEqual(discord.posts, []);
+  const asked = await call('', identity);
+  assert.equal(asked.status, 200);
+  assert.equal((await asked.json()).request.id, id);
+  await call('', identity);
+  assert.deepEqual(discord.posts.map(({ route }) => route), [`/channels/${discord.requested}/messages`]);
+});

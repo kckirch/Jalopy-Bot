@@ -69,15 +69,19 @@ function sendRequest(response, code, request, client) {
   return send(response, code, { request: client ? { id: request.id } : request });
 }
 
-async function create({ store, lookup, notify, request, response, client }) {
+async function create({ store, lookup, notify, request, response, client }, contribution = false) {
   const body = await readObject(request);
   if (!hasFields(body, ['vehicleId', 'yardId', 'firstSeen']) || !validIdentity(body)) {
     return error(response, 400, 'Invalid listing identity');
   }
   const listing = await lookup(body);
   if (!listing) return error(response, 409, 'This listing is no longer active');
-  const result = store.create(listing, client);
+  const result = store.create(listing, client, { contribution });
   if (result.limited) return error(response, 429, 'Beta request limit reached');
+  if (contribution && !['requested', 'submitted'].includes(result.request.status)) {
+    return error(response, 409, 'The listing’s photo review is closed');
+  }
+  if (contribution) return send(response, result.created ? 201 : 200, { mode: 'upload-only-v1', request: { id: result.request.id } });
   await notify(result.request.id, 'requested');
   return sendRequest(response, result.created ? 201 : 200, result.request, client);
 }
@@ -114,6 +118,14 @@ async function route(context) {
     if (request.method === 'POST') return create(context);
   }
 
+  if (pathname === REQUESTS + '/contribution' && request.method === 'POST') {
+    // This is not a public-submission-key action; only the server can start
+    // an upload-only contribution after checking its signed-in session.
+    const scopedClient = request.headers['x-yard-photo-beta-client'];
+    if (client || typeof scopedClient !== 'string' || !/^[a-f0-9]{64}$/.test(scopedClient))
+      return error(response, 404, 'Not found');
+    return create({ ...context, client: scopedClient }, true);
+  }
   const match = pathname.startsWith(REQUESTS) && ACTION.exec(pathname.slice(REQUESTS.length));
   if (!match) return error(response, 404, 'Not found');
   const [, id, action, photoId, commit] = match;
