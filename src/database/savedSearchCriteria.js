@@ -1,5 +1,6 @@
 const { YARDS } = require('../config/yards');
 const { reverseMakeAliases } = require('../config/vehicleMakes');
+const { canonicalModelFilter, isSearchGroupFilter } = require('./vehicleSearchGroups');
 const { getExactModelToken, normalizeModelForLooseComparison } = require('./vehicleSearchNormalization');
 
 const ALL_YARD_IDS = Object.freeze(
@@ -49,6 +50,13 @@ function normalizeSavedSearchValue(value) {
   return String(value || '').trim().toUpperCase();
 }
 
+function modelComparisonKey(value) {
+  const normalized = normalizeSavedSearchValue(value);
+  if (isSearchGroupFilter(normalized)) return canonicalModelFilter(normalized);
+  const exact = getExactModelToken(normalized);
+  return exact === null ? normalizeModelForLooseComparison(normalized) : 'EXACT:' + exact;
+}
+
 function matchesSavedSearchCriteria(
   savedSearch,
   { yardId, make, model, yearRange, status }
@@ -61,9 +69,7 @@ function matchesSavedSearchCriteria(
       normalizeSavedSearchValue(criteriaYardId) &&
     (reverseMakeAliases[normalizeSavedSearchValue(savedSearch.make)] || normalizeSavedSearchValue(savedSearch.make)) ===
       (reverseMakeAliases[normalizeSavedSearchValue(make)] || normalizeSavedSearchValue(make)) &&
-    (getExactModelToken(savedSearch.model) !== null) === (getExactModelToken(model) !== null) &&
-    (getExactModelToken(savedSearch.model) ?? normalizeModelForLooseComparison(savedSearch.model)) ===
-      (getExactModelToken(model) ?? normalizeModelForLooseComparison(model)) &&
+    modelComparisonKey(savedSearch.model) === modelComparisonKey(model) &&
     normalizeSavedSearchValue(savedSearch.year_range) ===
       normalizeSavedSearchValue(yearRange) &&
     normalizeSavedSearchValue(savedSearch.status) ===
