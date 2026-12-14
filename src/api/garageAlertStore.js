@@ -36,6 +36,34 @@ function filters(body) {
   return { ...criteria, yardId, yardName: convertYardIdToLocation(yardId) };
 }
 
+function parseMutation(body) {
+  if (!body || !statuses.includes(body.action)) return { status: 400, error: 'invalid' };
+  const created = body.action === 'create';
+  const preview = body.action === 'preview';
+  if (!created && !preview && (!Number.isSafeInteger(body.id) || body.id < 1 || !/^[\w-]{43}$/.test(body.revision || ''))) {
+    return { status: 400, error: 'invalid' };
+  }
+  const needsFilters = created || preview || body.action === 'edit';
+  const criteria = needsFilters ? filters(body) : null;
+  if (needsFilters && (!criteria || criteria.problem)) {
+    return { status: 400, error: 'invalid', message: criteria?.problem };
+  }
+  return { created, preview, criteria };
+}
+
+function previewMatches(db, criteria) {
+  const { yardId, make, model, yearRange, status } = criteria;
+  const { sql, params, group } = buildVehicleQuery(yardId, make, model, yearRange, status);
+  // Restrict projection to public inventory fields. The Discord query still
+  // determines matching make aliases, model families, years, yards and status.
+  const projection = 'SELECT yard_id, vehicle_year, vehicle_make, vehicle_model, row_number FROM';
+  const rows = finishVehicleQuery(db.prepare(sql.replace('SELECT * FROM', projection)).all(...params), group);
+  return { status: 200, count: rows.length, matches: rows.slice(0, 8).map((row) => ({
+    yard: yards[row.yard_id] || 'Yard not specified', year: row.vehicle_year, make: row.vehicle_make,
+    model: row.vehicle_model, row: row.row_number,
+  })) };
+}
+
 function createGarageAlertStore(db) {
   const find = db.prepare('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY id');
   const add = db.prepare('INSERT INTO saved_searches (user_id, yard_id, yard_name, make, model, year_range, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
@@ -46,29 +74,14 @@ function createGarageAlertStore(db) {
   const list = (userId) => find.all(userId).map(display);
 
   function mutate(userId, body) {
-    if (!body || !statuses.includes(body.action)) return { status: 400, error: 'invalid' };
-    const created = body.action === 'create';
-    const preview = body.action === 'preview';
-    if (!created && !preview && (!Number.isSafeInteger(body.id) || body.id < 1 || !/^[\w-]{43}$/.test(body.revision || ''))) {
-      return { status: 400, error: 'invalid' };
-    }
-    const needsFilters = created || preview || body.action === 'edit';
-    const criteria = needsFilters ? filters(body) : null;
-    if (needsFilters && (!criteria || criteria.problem)) {
-      return { status: 400, error: 'invalid', message: criteria?.problem };
-    }
-    if (preview) {
-      const { yardId, make, model, yearRange, status } = criteria;
-      const { sql, params, group } = buildVehicleQuery(yardId, make, model, yearRange, status);
-      // Restrict projection to public inventory fields; provider notes and account
-      // data never leave the service. The same filter/family rules as Discord run.
-      const projection = 'SELECT yard_id, vehicle_year, vehicle_make, vehicle_model, row_number FROM';
-      const rows = finishVehicleQuery(db.prepare(sql.replace('SELECT * FROM', projection)).all(...params), group);
-      return { status: 200, count: rows.length, matches: rows.slice(0, 8).map((row) => ({
-        yard: yards[row.yard_id] || 'Yard not specified', year: row.vehicle_year, make: row.vehicle_make,
-        model: row.vehicle_model, row: row.row_number,
-      })) };
-    }
+    const request = parseMutation(body);
+    if (request.error) return request;
+    const { created, preview, criteria } = request;
+    if (preview) return previewMatches(db, criteria);
+    return save(userId, body, created, criteria);
+  }
+
+  function save(userId, body, created, criteria) {
     // The standalone service uses the bot's SQLite file. Hold the writer lock
     // across duplicate detection and the revision check.
     db.exec('BEGIN IMMEDIATE');
