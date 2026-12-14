@@ -1,6 +1,6 @@
 const { YARDS } = require('../config/yards');
 const { reverseMakeAliases } = require('../config/vehicleMakes');
-const { normalizeModelForLooseComparison } = require('./vehicleSearchNormalization');
+const { getExactModelToken, normalizeModelForLooseComparison } = require('./vehicleSearchNormalization');
 
 const ALL_YARD_IDS = Object.freeze(
   YARDS.map((yard) => yard.id).sort((left, right) => left - right)
@@ -61,8 +61,9 @@ function matchesSavedSearchCriteria(
       normalizeSavedSearchValue(criteriaYardId) &&
     (reverseMakeAliases[normalizeSavedSearchValue(savedSearch.make)] || normalizeSavedSearchValue(savedSearch.make)) ===
       (reverseMakeAliases[normalizeSavedSearchValue(make)] || normalizeSavedSearchValue(make)) &&
-    normalizeModelForLooseComparison(savedSearch.model) ===
-      normalizeModelForLooseComparison(model) &&
+    (getExactModelToken(savedSearch.model) !== null) === (getExactModelToken(model) !== null) &&
+    (getExactModelToken(savedSearch.model) ?? normalizeModelForLooseComparison(savedSearch.model)) ===
+      (getExactModelToken(model) ?? normalizeModelForLooseComparison(model)) &&
     normalizeSavedSearchValue(savedSearch.year_range) ===
       normalizeSavedSearchValue(yearRange) &&
     normalizeSavedSearchValue(savedSearch.status) ===
