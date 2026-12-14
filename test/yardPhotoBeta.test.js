@@ -360,7 +360,7 @@ for (const decision of ['approve', 'reject']) {
 test('signed-in direct contribution does not ask others, and only an actual commit queues review', async (t) => {
   const discord = discordFixture();
   const { call, photoDb } = await fixture(t, true, discord);
-  const options = { headers: { 'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'a'.repeat(64) } };
+  const options = { headers: { 'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'a'.repeat(64) } };
   const other = { ...options, headers: { ...options.headers, 'X-Yard-Photo-Beta-Key': submissionKey } };
   assert.equal((await call('/contribution', identity, other)).status, 404);
   assert.equal((await call('/contribution', identity)).status, 404);
@@ -389,7 +389,7 @@ test('an actual photo request can reuse an empty upload-only listing and ask onc
   const discord = discordFixture();
   const { call } = await fixture(t, true, discord);
   const start = await call('/contribution', identity, { headers: {
-    'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'b'.repeat(64),
+    'Content-Type': 'application/json', 'X-Yard-Photo-Beta-Key': key, 'X-Yard-Photo-Beta-Client': 'b'.repeat(64),
   } });
   assert.equal(start.status, 201);
   const { request: { id } } = await start.json();
