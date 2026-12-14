@@ -1,0 +1,107 @@
+const { createHash } = require('node:crypto');
+const { YARDS } = require('../config/yards');
+const { convertYardIdToLocation } = require('../bot/utils/locationUtils');
+const { normalizeSearchCriteria, validateSearchCriteria } = require('../bot/utils/searchCriteria');
+const { canonicalizeYardIdForSavedSearch, matchesSavedSearchCriteria } = require('../database/savedSearchCriteria');
+
+const { buildVehicleQuery, finishVehicleQuery } = require('../database/vehicleSearchQuery');
+
+const statuses = ['create', 'edit', 'pause', 'resume', 'delete', 'preview'];
+const yards = Object.fromEntries(YARDS.map((yard) => [yard.id, yard.displayName]));
+
+function revision(row) {
+  return createHash('sha256').update(JSON.stringify([
+    row.id, row.yard_id, row.make, row.model, row.year_range,
+    row.status, row.frequency, row.update_date,
+  ])).digest('base64url');
+}
+
+function display(row) {
+  return {
+    id: row.id, yard: row.yard_name, yardIds: row.yard_id,
+    make: row.make, model: row.model, years: row.year_range,
+    status: row.status, frequency: row.frequency, revision: revision(row),
+  };
+}
+
+function filters(body) {
+  if (!Array.isArray(body.yards) || body.yards.length < 1 || body.yards.length > YARDS.length ||
+      !body.yards.every((id) => Number.isSafeInteger(id) && Object.hasOwn(yards, id)) ||
+      !['make', 'model', 'yearRange', 'status'].every((key) => typeof body[key] === 'string' && body[key].length <= 100)) return null;
+  const criteria = normalizeSearchCriteria({ ...body, make: body.make.trim(), model: body.model.trim(),
+    yearRange: body.yearRange.replace(/[–—]/g, '-') });
+  const problem = validateSearchCriteria(criteria);
+  if (problem) return { problem: problem.message.split(' Use Edit Search')[0] };
+  const yardId = canonicalizeYardIdForSavedSearch(body.yards);
+  return { ...criteria, yardId, yardName: convertYardIdToLocation(yardId) };
+}
+
+function createGarageAlertStore(db) {
+  const find = db.prepare('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY id');
+  const add = db.prepare('INSERT INTO saved_searches (user_id, yard_id, yard_name, make, model, year_range, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const edit = db.prepare(`UPDATE saved_searches SET yard_id = ?, yard_name = ?, make = ?, model = ?, year_range = ?, status = ?,
+    update_date = CURRENT_TIMESTAMP WHERE user_id = ? AND id = ?`);
+  const frequency = db.prepare('UPDATE saved_searches SET frequency = ?, update_date = CURRENT_TIMESTAMP WHERE user_id = ? AND id = ?');
+  const remove = db.prepare('DELETE FROM saved_searches WHERE user_id = ? AND id = ?');
+  const list = (userId) => find.all(userId).map(display);
+
+  function mutate(userId, body) {
+    if (!body || !statuses.includes(body.action)) return { status: 400, error: 'invalid' };
+    const created = body.action === 'create';
+    const preview = body.action === 'preview';
+    if (!created && !preview && (!Number.isSafeInteger(body.id) || body.id < 1 || !/^[\w-]{43}$/.test(body.revision || ''))) {
+      return { status: 400, error: 'invalid' };
+    }
+    const needsFilters = created || preview || body.action === 'edit';
+    const criteria = needsFilters ? filters(body) : null;
+    if (needsFilters && (!criteria || criteria.problem)) {
+      return { status: 400, error: 'invalid', message: criteria?.problem };
+    }
+    if (preview) {
+      const { yardId, make, model, yearRange, status } = criteria;
+      const { sql, params, group } = buildVehicleQuery(yardId, make, model, yearRange, status);
+      // Restrict projection to public inventory fields; provider notes and account
+      // data never leave the service. The same filter/family rules as Discord run.
+      const projection = 'SELECT yard_id, vehicle_year, vehicle_make, vehicle_model, row_number FROM';
+      const rows = finishVehicleQuery(db.prepare(sql.replace('SELECT * FROM', projection)).all(...params), group);
+      return { status: 200, count: rows.length, matches: rows.slice(0, 8).map((row) => ({
+        yard: yards[row.yard_id] || 'Yard not specified', year: row.vehicle_year, make: row.vehicle_make,
+        model: row.vehicle_model, row: row.row_number,
+      })) };
+    }
+    // The standalone service uses the bot's SQLite file. Hold the writer lock
+    // across duplicate detection and the revision check.
+    db.exec('BEGIN IMMEDIATE');
+    let committed = false;
+    try {
+      const rows = find.all(userId);
+      if (!created) {
+        const existing = rows.find((row) => row.id === body.id);
+        if (!existing) return { status: 404, error: 'missing' };
+        if (revision(existing) !== body.revision) return { status: 409, error: 'stale' };
+      }
+      if (criteria && rows.some((row) => (created || row.id !== body.id) && matchesSavedSearchCriteria(row, criteria))) {
+        return { status: 409, error: 'duplicate' };
+      }
+      if (criteria) {
+        const { yardId, yardName, make, model, yearRange, status } = criteria;
+        const args = [yardId, yardName, make, model, yearRange, status];
+        if (created) add.run(userId, ...args, '');
+        else edit.run(...args, userId, body.id);
+      } else if (body.action === 'delete') {
+        remove.run(userId, body.id);
+      } else {
+        frequency.run(body.action === 'pause' ? 'paused' : 'daily', userId, body.id);
+      }
+      db.exec('COMMIT');
+      committed = true;
+      return { status: 200, alerts: list(userId) };
+    } finally {
+      if (!committed) db.exec('ROLLBACK');
+    }
+  }
+
+  return { list, mutate };
+}
+
+module.exports = { createGarageAlertStore, yards };

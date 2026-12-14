@@ -463,3 +463,9 @@ DELETE API. If the object is wrong, discard only that verified orphan after
 owner authorization, then release the reservation. If object presence or
 commit state is uncertain, retain both and investigate; never delete a
 committed photo or reclaim the slot by touching the database directly.
+
+### Optional private Garage alerts service
+
+`npm run start:garage-alerts` is a separate loopback-only service for the website's signed-in Garage. It reads the same `saved_searches` table the Discord commands and notification job use. It requires an existing absolute `VEHICLE_DB_PATH`, the pilot owner's `GARAGE_ADMIN_DISCORD_ID`, and a server-only `GARAGE_ALERTS_KEY`. It does not start Discord or send messages. The listener defaults to port 8791 on loopback.
+
+Reads work with SQLite opened read-only by default. Writes require `GARAGE_ALERTS_WRITE_ENABLED=true` on both the service and the website. Keep that unset until verifying in a disposable database that Discord-created rows show on the website, website updates show in Discord, a stale editor cannot overwrite a newer setting, and unrelated identities cannot read or change the owner’s alerts. The browser does not receive the service key or choose the owner identity. To suspend editing, disable the flags; the website keeps reading existing alerts.
