@@ -1,6 +1,6 @@
 const { getSearchGroup, isSearchGroupFilter } = require('./vehicleSearchGroups');
 const {
-  buildNormalizedSqlExpression, getMakeVariations, getModelFamilyMakes, getModelVariations,
+  buildNormalizedSqlExpression, getExactModelToken, getMakeVariations, getModelFamilyMakes, getModelVariations,
   normalizeModelForLooseComparison, parseYardIds, parseYearInput,
 } = require('./vehicleSearchNormalization');
 
@@ -10,6 +10,10 @@ const STATUS_CONDITIONS = new Map([
 ]);
 
 function buildModelFilter(make, model) {
+  const exact = getExactModelToken(model);
+  if (exact !== null) {
+    return { condition: `${buildNormalizedSqlExpression('vehicle_model')} = ?`, params: [exact] };
+  }
   if (make === 'JEEP' && model === 'CHEROKEE') {
     return { condition: 'vehicle_model LIKE ? AND vehicle_model NOT LIKE ?', params: ['%CHEROKEE%', '%GRAND CHEROKEE%'] };
   }
