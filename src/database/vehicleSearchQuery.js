@@ -77,7 +77,10 @@ function buildVehicleQuery(yardId, make, model, yearInput, status) {
 function finishVehicleQuery(rows, group) {
   // Opt-in groups filter the make/year/yard/status subset in JS.
   return group
-    ? rows.filter((row) => group.pattern.test(normalizeModelForLooseComparison(row.vehicle_model)))
+    ? rows.filter((row) => {
+      const token = normalizeModelForLooseComparison(row.vehicle_model);
+      return group.pattern.test(token) && !group.excluded?.has(token);
+    })
     : rows;
 }
 
