@@ -4,7 +4,7 @@ const { SEARCH_LOCATION_CHOICES } = require('../locationChoices');
 const formId = 'inventory:search-form';
 function inventorySearchForm(customId = formId, criteria = {}, location = 'all') {
   const text = (id, label, placeholder, value) => {
-    const input = new TextInputBuilder().setCustomId(id).setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100).setPlaceholder(placeholder);
+    const input = new TextInputBuilder().setCustomId(id).setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(String(value ?? '').includes(' ; EXCEPT: ') ? 2000 : 100).setPlaceholder(placeholder);
     if (value && value !== 'ANY') input.setValue(value.slice(0, 100));
     return new LabelBuilder().setLabel(label).setTextInputComponent(input);
   };
