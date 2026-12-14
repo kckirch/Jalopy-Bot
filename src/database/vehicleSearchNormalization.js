@@ -36,6 +36,11 @@ function normalizeModelForLooseComparison(value) {
     .replace(MODEL_NORMALIZATION_PATTERN, '');
 }
 
+function getExactModelToken(model) {
+  const source = String(model || '').trim();
+  return /^EXACT:/i.test(source) ? normalizeModelForLooseComparison(source.slice(6)) : null;
+}
+
 function buildNormalizedSqlExpression(columnName = 'vehicle_model') {
   let expression = `UPPER(${columnName})`;
   const removableCharacters = [' ', '-', '/', '.', '_', "'", '&'];
@@ -218,6 +223,7 @@ function getMakeSuggestions(input, limit = 5) {
 
 module.exports = {
   buildNormalizedSqlExpression,
+  getExactModelToken,
   getMakeVariations,
   getMakeSuggestions,
   getModelFamilyMakes,

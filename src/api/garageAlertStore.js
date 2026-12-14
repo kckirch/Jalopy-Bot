@@ -1,3 +1,4 @@
+const { modelFilterMaxLength } = require('../database/vehicleSearchGroups');
 const { createHash } = require('node:crypto');
 const { YARDS } = require('../config/yards');
 const { convertYardIdToLocation } = require('../bot/utils/locationUtils');
@@ -27,7 +28,7 @@ function display(row) {
 function filters(body) {
   if (!Array.isArray(body.yards) || body.yards.length < 1 || body.yards.length > YARDS.length ||
       !body.yards.every((id) => Number.isSafeInteger(id) && Object.hasOwn(yards, id)) ||
-      !['make', 'model', 'yearRange', 'status'].every((key) => typeof body[key] === 'string' && body[key].length <= 100)) return null;
+      !['make', 'model', 'yearRange', 'status'].every((key) => typeof body[key] === 'string' && body[key].length <= (key === 'model' ? modelFilterMaxLength(body.model.trim().toUpperCase()) : 100))) return null;
   const criteria = normalizeSearchCriteria({ ...body, make: body.make.trim(), model: body.model.trim(),
     yearRange: body.yearRange.replace(/[–—]/g, '-') });
   const problem = validateSearchCriteria(criteria);

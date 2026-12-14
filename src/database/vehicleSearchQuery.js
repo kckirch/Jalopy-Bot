@@ -1,6 +1,6 @@
 const { getSearchGroup, isSearchGroupFilter } = require('./vehicleSearchGroups');
 const {
-  buildNormalizedSqlExpression, getMakeVariations, getModelFamilyMakes, getModelVariations,
+  buildNormalizedSqlExpression, getExactModelToken, getMakeVariations, getModelFamilyMakes, getModelVariations,
   normalizeModelForLooseComparison, parseYardIds, parseYearInput,
 } = require('./vehicleSearchNormalization');
 
@@ -10,6 +10,10 @@ const STATUS_CONDITIONS = new Map([
 ]);
 
 function buildModelFilter(make, model) {
+  const exact = getExactModelToken(model);
+  if (exact !== null) {
+    return { condition: `${buildNormalizedSqlExpression('vehicle_model')} = ?`, params: [exact] };
+  }
   if (make === 'JEEP' && model === 'CHEROKEE') {
     return { condition: 'vehicle_model LIKE ? AND vehicle_model NOT LIKE ?', params: ['%CHEROKEE%', '%GRAND CHEROKEE%'] };
   }
@@ -73,7 +77,10 @@ function buildVehicleQuery(yardId, make, model, yearInput, status) {
 function finishVehicleQuery(rows, group) {
   // Opt-in groups filter the make/year/yard/status subset in JS.
   return group
-    ? rows.filter((row) => group.pattern.test(normalizeModelForLooseComparison(row.vehicle_model)))
+    ? rows.filter((row) => {
+      const token = normalizeModelForLooseComparison(row.vehicle_model);
+      return group.pattern.test(token) && !group.excluded?.has(token);
+    })
     : rows;
 }
 

@@ -109,9 +109,33 @@ function isSearchGroupFilter(model) {
   return /^(FAMILY|GENERATION):/i.test(String(model || '').trim());
 }
 
-function getSearchGroup(make, model) {
+const EXCEPT = ' ; EXCEPT: ';
+const MAX_MODEL_FILTER = 2000;
+
+function splitSearchGroup(model) {
   const value = String(model || '').trim().toUpperCase();
-  return getSearchGroups(make).find((group) => group.value === value);
+  const [base, list, ...rest] = value.split(EXCEPT);
+  if (list === undefined) return { base, excluded: [] };
+  const tokens = list.split(',').map((token) => token.trim());
+  if (rest.length || !base.startsWith('FAMILY: ') || tokens.some((token) => !/^[A-Z0-9]{1,100}$/.test(token))) return null;
+  return { base, excluded: [...new Set(tokens)].sort() };
+}
+
+function canonicalModelFilter(model) {
+  const parsed = splitSearchGroup(model);
+  return parsed?.excluded.length ? parsed.base + EXCEPT + parsed.excluded.join(',') : model;
+}
+
+function modelFilterMaxLength(model) {
+  return /^FAMILY:/i.test(model) && model.includes(EXCEPT) ? MAX_MODEL_FILTER : 100;
+}
+
+function getSearchGroup(make, model) {
+  const parsed = splitSearchGroup(model);
+  if (!parsed) return undefined;
+  const group = getSearchGroups(make).find((candidate) => candidate.value === parsed.base);
+  if (!group || parsed.excluded.some((token) => !group.pattern.test(token))) return undefined;
+  return parsed.excluded.length ? { ...group, excluded: new Set(parsed.excluded) } : group;
 }
 
 function describeSearchGroup(make, model) {
@@ -122,4 +146,4 @@ function describeSearchGroup(make, model) {
     : `Family: ${group.label}. Includes related models, not just spelling variants; parts compatibility is not implied.`;
 }
 
-module.exports = { getSearchGroups, getSearchGroup, isSearchGroupFilter, describeSearchGroup };
+module.exports = { getSearchGroups, getSearchGroup, isSearchGroupFilter, describeSearchGroup, canonicalModelFilter, modelFilterMaxLength, splitSearchGroup };
