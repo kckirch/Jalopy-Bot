@@ -4,6 +4,7 @@ const { convertYardIdToLocation } = require('../bot/utils/locationUtils');
 const { normalizeSearchCriteria, validateSearchCriteria } = require('../bot/utils/searchCriteria');
 const { canonicalizeYardIdForSavedSearch, matchesSavedSearchCriteria } = require('../database/savedSearchCriteria');
 
+const { checkPilotMutation, notesMarker, pilotEditable } = require('./garageAlertPilot');
 const { buildVehicleQuery, finishVehicleQuery } = require('../database/vehicleSearchQuery');
 
 const statuses = ['create', 'edit', 'pause', 'resume', 'delete', 'preview'];
@@ -16,11 +17,12 @@ function revision(row) {
   ])).digest('base64url');
 }
 
-function display(row) {
+function display(row, pilotOnly) {
   return {
     id: row.id, yard: row.yard_name, yardIds: row.yard_id,
     make: row.make, model: row.model, years: row.year_range,
     status: row.status, frequency: row.frequency, revision: revision(row),
+    ...(pilotOnly ? { pilotEditable: pilotEditable(row) } : {}),
   };
 }
 
@@ -68,14 +70,14 @@ function previewMatches(db, criteria) {
   })) };
 }
 
-function createGarageAlertStore(db) {
+function createGarageAlertStore(db, { pilotOnly = false } = {}) {
   const find = db.prepare('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY id');
-  const add = db.prepare('INSERT INTO saved_searches (user_id, yard_id, yard_name, make, model, year_range, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const add = db.prepare('INSERT INTO saved_searches (user_id, yard_id, yard_name, make, model, year_range, status, notes, frequency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const edit = db.prepare(`UPDATE saved_searches SET yard_id = ?, yard_name = ?, make = ?, model = ?, year_range = ?, status = ?,
     update_date = CURRENT_TIMESTAMP WHERE user_id = ? AND id = ?`);
   const frequency = db.prepare('UPDATE saved_searches SET frequency = ?, update_date = CURRENT_TIMESTAMP WHERE user_id = ? AND id = ?');
   const remove = db.prepare('DELETE FROM saved_searches WHERE user_id = ? AND id = ?');
-  const list = (userId) => find.all(userId).map(display);
+  const list = (userId) => find.all(userId).map((row) => display(row, pilotOnly));
 
   function mutate(userId, body) {
     const request = parseMutation(body);
@@ -92,24 +94,20 @@ function createGarageAlertStore(db) {
     let committed = false;
     try {
       const rows = find.all(userId);
-      if (!created) {
-        const existing = rows.find((row) => row.id === body.id);
-        if (!existing) return { status: 404, error: 'missing' };
-        if (revision(existing) !== body.revision) return { status: 409, error: 'stale' };
+      const existing = created ? null : rows.find((row) => row.id === body.id);
+      if (!created && !existing) return { status: 404, error: 'missing' };
+      if (existing && revision(existing) !== body.revision) return { status: 409, error: 'stale' };
+      if (pilotOnly) {
+        const denied = checkPilotMutation({
+          action: body.action, rows, existing, criteria,
+          countMatches: (filter) => previewMatches(db, filter).count,
+        });
+        if (denied) return denied;
       }
       if (criteria && rows.some((row) => (created || row.id !== body.id) && matchesSavedSearchCriteria(row, criteria))) {
         return { status: 409, error: 'duplicate' };
       }
-      if (criteria) {
-        const { yardId, yardName, make, model, yearRange, status } = criteria;
-        const args = [yardId, yardName, make, model, yearRange, status];
-        if (created) add.run(userId, ...args, '');
-        else edit.run(...args, userId, body.id);
-      } else if (body.action === 'delete') {
-        remove.run(userId, body.id);
-      } else {
-        frequency.run(body.action === 'pause' ? 'paused' : 'daily', userId, body.id);
-      }
+      apply(userId, body, created, criteria);
       db.exec('COMMIT');
       committed = true;
       return { status: 200, alerts: list(userId) };
@@ -118,7 +116,20 @@ function createGarageAlertStore(db) {
     }
   }
 
-  return { list, mutate };
+  function apply(userId, body, created, criteria) {
+    if (criteria) {
+      const { yardId, yardName, make, model, yearRange, status } = criteria;
+      const args = [yardId, yardName, make, model, yearRange, status];
+      if (created) add.run(userId, ...args, pilotOnly ? notesMarker : '', pilotOnly ? 'paused' : 'daily');
+      else edit.run(...args, userId, body.id);
+    } else if (body.action === 'delete') {
+      remove.run(userId, body.id);
+    } else {
+      frequency.run(body.action === 'pause' ? 'paused' : 'daily', userId, body.id);
+    }
+  }
+
+  return { list, mutate, pilotOnly };
 }
 
 module.exports = { createGarageAlertStore, yards };

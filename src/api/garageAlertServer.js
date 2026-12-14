@@ -34,6 +34,7 @@ function createGarageAlertServer({ store, token, allowedIds, canWrite = false })
   if (!tokenPattern.test(token || '') || !allowedIds?.size || ![...allowedIds].every((id) => idPattern.test(id))) {
     throw Error('Invalid Garage alert service configuration.');
   }
+  if (store.pilotOnly && allowedIds.size !== 1) throw Error('The Garage alert pilot requires one owner.');
   const authorization = Buffer.from('Bearer ' + token);
   function reply(res, status, payload) {
     res.writeHead(status, { 'Cache-Control': 'private, no-store', 'Content-Type': 'application/json' });
@@ -48,7 +49,7 @@ function createGarageAlertServer({ store, token, allowedIds, canWrite = false })
     }
     try {
       if (req.method === 'GET') {
-        reply(res, 200, { alerts: store.list(userId), yards, canManage: canWrite });
+        reply(res, 200, { alerts: store.list(userId), yards, canManage: canWrite, pilotOnly: canWrite && store.pilotOnly });
       } else if (req.method === 'POST' && canWrite) {
         const { status, ...result } = store.mutate(userId, await readJson(req));
         reply(res, status, result);
@@ -63,15 +64,15 @@ function createGarageAlertServer({ store, token, allowedIds, canWrite = false })
 
 if (require.main === module) {
   const { VEHICLE_DB_PATH: path, GARAGE_ALERTS_KEY, GARAGE_ADMIN_DISCORD_ID,
-    GARAGE_ALERTS_PORT = '8791', GARAGE_ALERTS_WRITE_ENABLED } = process.env;
+    GARAGE_ALERTS_PORT = '8791', GARAGE_ALERTS_WRITE_ENABLED, GARAGE_ALERTS_WRITE_MODE } = process.env;
   if (!path || !isAbsolute(path) || !existsSync(path)) throw Error('An existing absolute VEHICLE_DB_PATH is required.');
   const port = Number(GARAGE_ALERTS_PORT);
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw Error('Invalid Garage alert port.');
-  const canWrite = GARAGE_ALERTS_WRITE_ENABLED === 'true';
+  const canWrite = GARAGE_ALERTS_WRITE_ENABLED === 'true' && GARAGE_ALERTS_WRITE_MODE === 'pilot';
   const db = new DatabaseSync(path, { readOnly: !canWrite });
   db.exec('PRAGMA busy_timeout = 1000');
   createGarageAlertServer({
-    store: createGarageAlertStore(db), token: GARAGE_ALERTS_KEY,
+    store: createGarageAlertStore(db, { pilotOnly: canWrite }), token: GARAGE_ALERTS_KEY,
     allowedIds: new Set([GARAGE_ADMIN_DISCORD_ID]), canWrite,
   }).listen(port, '127.0.0.1', () => console.log('Garage alerts ready on loopback.'));
 }
