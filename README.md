@@ -468,4 +468,25 @@ committed photo or reclaim the slot by touching the database directly.
 
 `npm run start:garage-alerts` is a separate loopback-only service for the website's signed-in Garage. It reads the same `saved_searches` table the Discord commands and notification job use. It requires an existing absolute `VEHICLE_DB_PATH`, the pilot owner's `GARAGE_ADMIN_DISCORD_ID`, and a server-only `GARAGE_ALERTS_KEY`. It does not start Discord or send messages. The listener defaults to port 8791 on loopback.
 
-Reads work with SQLite opened read-only by default. Writes require `GARAGE_ALERTS_WRITE_ENABLED=true` on both the service and the website. Keep that unset until verifying in a disposable database that Discord-created rows show on the website, website updates show in Discord, a stale editor cannot overwrite a newer setting, and unrelated identities cannot read or change the owner’s alerts. The browser does not receive the service key or choose the owner identity. To suspend editing, disable the flags; the website keeps reading existing alerts.
+Reads work with SQLite opened read-only by default. The launcher accepts writes only when **both** `GARAGE_ALERTS_WRITE_ENABLED=true` and `GARAGE_ALERTS_WRITE_MODE=pilot` are set. An unset, unknown or full mode is read-only. The website must separately opt in and verify the service reports `pilotOnly:true`. The browser does not receive the service key or choose the owner identity.
+
+The pilot owner can create **one** disposable alert, initially paused. The service sets its exact marker in the existing notes column; no request supplies that marker. Only a marked alert with the reserved BMW year-9999 filter and a model of `JALOPYBOT OWNER PILOT` (optionally followed by one uppercase alphanumeric suffix) can change. Creation, filter edits and resume require zero matches using the bot’s inventory filters, checked in the same SQLite writer transaction. Existing real alerts remain readable, but their edit, pause, resume and delete requests are denied.
+
+Before and after a disposable pilot, use a read-only SQLite connection to hash all of the owner's pre-existing rows (exclude only the exact marker), ordered by ID. This confirms equality without exposing anyone’s alerts. Run from the verified new checkout with the service's protected environment loaded; do not print that environment or the rows:
+
+```sh
+node --input-type=commonjs - <<'NODE'
+const { DatabaseSync } = require('node:sqlite');
+const { createHash } = require('node:crypto');
+const { notesMarker } = require('./src/api/garageAlertPilot');
+const db = new DatabaseSync(process.env.VEHICLE_DB_PATH, { readOnly: true });
+const rows = db.prepare(`
+  SELECT * FROM saved_searches
+  WHERE user_id = ? AND (notes IS NULL OR notes <> ?) ORDER BY id
+`).all(process.env.GARAGE_ADMIN_DISCORD_ID, notesMarker);
+console.log(rows.length, createHash('sha256').update(JSON.stringify(rows)).digest('hex'));
+db.close();
+NODE
+```
+
+Do not force a daily bot run for this check. Use the existing alert manager to compare the disposable row without posting anything publicly. Delete only that marked test alert after validation and repeat the fingerprint. To roll back, disable website writes first, then remove the pilot-specific service override and restore the previous loopback launcher. Do not change the original service credentials, port, tunnel rule or database.
