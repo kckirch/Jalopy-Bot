@@ -1,5 +1,5 @@
 const { vehicleMakes, reverseMakeAliases } = require('../../config/vehicleMakes');
-const { normalizeModelForLooseComparison, parseYearInput } = require('../../database/vehicleSearchNormalization');
+const { getExactModelToken, normalizeModelForLooseComparison, parseYearInput } = require('../../database/vehicleSearchNormalization');
 const { getSearchGroup, isSearchGroupFilter } = require('../../database/vehicleSearchGroups');
 
 function normalizeSearchCriteria({ make, model, yearRange, status }) {
@@ -24,7 +24,7 @@ function validateSearchCriteria(criteria) {
   } catch (error) {
     return { field: 'yearRange', message: `${error.message} Use Edit Search to fix the years.` };
   }
-  if (!normalizeModelForLooseComparison(criteria.model)) {
+  if (getExactModelToken(criteria.model) === '' || !normalizeModelForLooseComparison(criteria.model)) {
     return { field: 'model', message: 'Enter a model name, or leave model blank for all models. Use Edit Search to try again.' };
   }
   if (isSearchGroupFilter(criteria.model) && !getSearchGroup(criteria.make, criteria.model)) {
