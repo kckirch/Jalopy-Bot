@@ -4,6 +4,7 @@
   // is analyzed by `knip --production`, not only the package `start` script.
   "entry": [
     "src/api/inventoryApiServer.js!",
+    "src/api/garageAlertServer.js!",
     "src/bot/discordBotMain.js!",
     "src/bot/register-commands.js!",
     "src/testing/liveScrapeSmokeTest.js!",
