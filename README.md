@@ -328,7 +328,7 @@ Optional hardening:
 
 - `GET /health`
 - `GET /api/vehicles`
-- `GET /api/vehicle-db` (vehicles-only SQLite snapshot with ETag/Last-Modified caching)
+- `GET /api/vehicle-db` (SQLite snapshot with the 12 public inventory fields and ETag/Last-Modified caching)
 
 The downloadable snapshot deliberately contains only the `vehicles` table. Discord identities,
 saved searches, and other private runtime state are never copied into the public file.

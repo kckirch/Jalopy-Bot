@@ -14,9 +14,10 @@ const {
   get,
   all,
   createPrivateRuntimeDatabase,
+  run,
 } = require('../test-support/publicInventorySnapshotHarness');
 
-test('public inventory snapshot contains vehicles and no private saved-search data', async () => {
+test('public snapshot keeps only public vehicle columns and does not change private source data', async () => {
   const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'jalopy-public-snapshot-'));
   const sourcePath = path.join(tempDirectory, 'private runtime #1.db');
   const snapshotPath = path.join(tempDirectory, 'public', 'inventory.db');
@@ -24,6 +25,9 @@ test('public inventory snapshot contains vehicles and no private saved-search da
   let snapshotDatabase;
 
   try {
+    await run(sourceDatabase, 'UPDATE vehicles SET notes = ?, session_id = ?;', [
+      'private-vehicle-note-fixture', 'private-vehicle-session-fixture',
+    ]);
     const sourceVehicles = await all(sourceDatabase, 'SELECT * FROM vehicles ORDER BY id;');
     const savedSearches = await all(sourceDatabase, 'SELECT * FROM saved_searches ORDER BY id;');
     const result = await buildPublicInventorySnapshot(sourcePath, snapshotPath);
@@ -34,7 +38,15 @@ test('public inventory snapshot contains vehicles and no private saved-search da
     }
 
     snapshotDatabase = await openDatabase(snapshotPath, sqlite3.OPEN_READONLY);
-    assert.deepEqual(await all(snapshotDatabase, 'SELECT * FROM vehicles ORDER BY id;'), sourceVehicles);
+    const { notes, session_id: sessionId, ...expectedVehicle } = sourceVehicles[0];
+    assert.equal(notes, 'private-vehicle-note-fixture');
+    assert.equal(sessionId, 'private-vehicle-session-fixture');
+    assert.deepEqual(await all(snapshotDatabase, 'SELECT * FROM vehicles ORDER BY id;'), [expectedVehicle]);
+    const columns = await all(snapshotDatabase, 'PRAGMA table_info(vehicles);');
+    assert.deepEqual(columns.map(({ name }) => name), [
+      'id', 'yard_id', 'yard_name', 'vehicle_make', 'vehicle_model', 'vehicle_year',
+      'row_number', 'first_seen', 'last_seen', 'vehicle_status', 'date_added', 'last_updated',
+    ]);
     assert.deepEqual(await all(sourceDatabase, 'SELECT * FROM vehicles ORDER BY id;'), sourceVehicles);
     assert.deepEqual(await all(sourceDatabase, 'SELECT * FROM saved_searches ORDER BY id;'), savedSearches);
     const tables = await all(
@@ -67,6 +79,8 @@ test('public inventory snapshot contains vehicles and no private saved-search da
     const snapshotBytes = fs.readFileSync(snapshotPath);
     assert.equal(snapshotBytes.includes(Buffer.from('discord-user-id-that-must-never-ship')), false);
     assert.equal(snapshotBytes.includes(Buffer.from('private-discord-username')), false);
+    assert.equal(snapshotBytes.includes(Buffer.from(notes)), false);
+    assert.equal(snapshotBytes.includes(Buffer.from(sessionId)), false);
 
     const privateSearchCount = await get(
       sourceDatabase,
@@ -89,7 +103,7 @@ test('failed snapshot SQL rolls back without changing the source or last good sn
   const snapshotPath = path.join(snapshotDirectory, 'inventory.db');
   const sourceDatabase = await createPrivateRuntimeDatabase(sourcePath);
   const originalExec = sqlite3.Database.prototype.exec;
-  const failure = new Error('simulated index-copy failure');
+  const failure = new Error('simulated snapshot index-build failure');
   const lastGoodSnapshot = Buffer.from('last-good-public-snapshot');
   fs.mkdirSync(snapshotDirectory);
   fs.writeFileSync(snapshotPath, lastGoodSnapshot);

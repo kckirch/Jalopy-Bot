@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { gunzipSync } = require('node:zlib');
 
 const { sendVehicleDbFile } = require('../src/api/inventoryApiRouter');
 const { captureConsole, joinedConsoleText } = require('../test-support/consoleCapture');
@@ -12,6 +13,7 @@ const {
   openDatabase,
   closeDatabase,
   get,
+  run,
   all,
   createPrivateRuntimeDatabase,
   getAvailablePort,
@@ -87,6 +89,8 @@ async function downloadPublicSnapshot(port, downloadedPath) {
   fs.writeFileSync(downloadedPath, bytes, { mode: 0o600 });
   assert.equal(bytes.includes(Buffer.from('discord-user-id-that-must-never-ship')), false);
   assert.equal(bytes.includes(Buffer.from('private-discord-username')), false);
+  assert.equal(bytes.includes(Buffer.from('private-vehicle-note-fixture')), false);
+  assert.equal(bytes.includes(Buffer.from('private-vehicle-session-fixture')), false);
   return etag;
 }
 
@@ -167,11 +171,14 @@ test('inventory API redacts snapshot errors without changing the failure respons
   assert.equal(joinedConsoleText(consoleCalls).includes(privateErrorDetails), false);
 });
 
-test('HTTP database endpoint serves the vehicles-only snapshot instead of the runtime database', async () => {
+test('HTTP database endpoint serves only the public projection in both formats', async () => {
   const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'jalopy-public-endpoint-'));
   const sourcePath = path.join(tempDirectory, 'private-runtime.db');
   const downloadedPath = path.join(tempDirectory, 'downloaded-public.db');
   const sourceDatabase = await createPrivateRuntimeDatabase(sourcePath);
+  await run(sourceDatabase, 'UPDATE vehicles SET notes = ?, session_id = ?;', [
+    'private-vehicle-note-fixture', 'private-vehicle-session-fixture',
+  ]);
   const port = await getAvailablePort();
   const childProcess = spawnInventoryApi(sourcePath, port);
 
@@ -180,6 +187,16 @@ test('HTTP database endpoint serves the vehicles-only snapshot instead of the ru
     await assertAccessHealthAndCors(port);
     const etag = await downloadPublicSnapshot(port, downloadedPath);
     await assertDownloadedSnapshot(downloadedPath);
+    const compact = await fetch(`http://127.0.0.1:${port}/api/vehicle-db?format=rows-v1`, {
+      headers: { 'x-api-key': 'endpoint-test-key' },
+    });
+    assert.equal(compact.status, 200);
+    assert.equal(compact.headers.get('content-type'), 'application/vnd.jalopy.inventory+gzip');
+    const payload = JSON.parse(gunzipSync(Buffer.from(await compact.arrayBuffer())).toString('utf8'));
+    assert.deepEqual(payload, { version: 1, rows: [[
+      1, 1020, 'BOISE', 'TOYOTA', 'CAMRY', 2003, 5,
+      '2026-07-30', '2026-07-30', 'ACTIVE', '2026-07-30', '2026-07-30',
+    ]] });
     await assertCachingAndQueryResponses(port, etag);
   } finally {
     await stopServer(childProcess);

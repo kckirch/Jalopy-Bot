@@ -4,6 +4,11 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const sqlite3 = require('sqlite3').verbose();
+const { PUBLIC_VEHICLE_COLUMNS, PUBLIC_VEHICLE_FIELDS } = require('./publicInventoryFields');
+
+const VEHICLE_COLUMNS_SQL = PUBLIC_VEHICLE_FIELDS.join(', ');
+const VEHICLE_SCHEMA_SQL = Object.entries(PUBLIC_VEHICLE_COLUMNS)
+  .map(([name, type]) => `${name} ${type}`).join(', ');
 
 function openDatabase(databasePath, mode) {
   return new Promise((resolve, reject) => {
@@ -68,33 +73,11 @@ async function assertQuickCheck(database, sql, errorPrefix) {
   }
 }
 
-async function readVehicleSchema(database) {
-  const tableDefinition = await get(
-    database,
-    `SELECT sql
-     FROM source.sqlite_master
-     WHERE type = 'table' AND name = 'vehicles' AND sql IS NOT NULL;`
-  );
-  if (!tableDefinition?.sql) {
-    throw new Error('Private runtime database does not contain a vehicles table.');
-  }
-
-  const indexDefinitions = await all(
-    database,
-    `SELECT sql
-     FROM source.sqlite_master
-     WHERE type = 'index' AND tbl_name = 'vehicles' AND sql IS NOT NULL
-     ORDER BY name;`
-  );
-  return { tableDefinition, indexDefinitions };
-}
-
-async function copyVehicleData(database, schema) {
-  await exec(database, schema.tableDefinition.sql);
-  await run(database, 'INSERT INTO main.vehicles SELECT * FROM source.vehicles;');
-  for (const indexDefinition of schema.indexDefinitions) {
-    await exec(database, indexDefinition.sql);
-  }
+async function copyVehicleData(database) {
+  await exec(database, `CREATE TABLE main.vehicles (${VEHICLE_SCHEMA_SQL});`);
+  await run(database, `INSERT INTO main.vehicles (${VEHICLE_COLUMNS_SQL})
+    SELECT ${VEHICLE_COLUMNS_SQL} FROM source.vehicles;`);
+  await exec(database, 'CREATE INDEX idx_vehicles_make_model ON vehicles(vehicle_make, vehicle_model);');
 }
 
 async function verifyVehicleCount(database) {
@@ -188,7 +171,7 @@ async function buildPublicInventorySnapshot(sourcePath, destinationPath) {
       'PRAGMA source.quick_check;',
       'Private runtime database failed quick_check'
     );
-    await copyVehicleData(database, await readVehicleSchema(database));
+    await copyVehicleData(database);
     const vehicleCount = await verifyVehicleCount(database);
 
     await exec(database, 'COMMIT;');
