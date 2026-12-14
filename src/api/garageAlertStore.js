@@ -90,6 +90,7 @@ function createGarageAlertStore(db) {
     // across duplicate detection and the revision check.
     db.exec('BEGIN IMMEDIATE');
     let committed = false;
+    let alertId;
     try {
       const rows = find.all(userId);
       if (!created) {
@@ -103,7 +104,7 @@ function createGarageAlertStore(db) {
       if (criteria) {
         const { yardId, yardName, make, model, yearRange, status } = criteria;
         const args = [yardId, yardName, make, model, yearRange, status];
-        if (created) add.run(userId, ...args, '');
+        if (created) alertId = Number(add.run(userId, ...args, '').lastInsertRowid);
         else edit.run(...args, userId, body.id);
       } else if (body.action === 'delete') {
         remove.run(userId, body.id);
@@ -112,7 +113,7 @@ function createGarageAlertStore(db) {
       }
       db.exec('COMMIT');
       committed = true;
-      return { status: 200, alerts: list(userId) };
+      return { status: 200, ...(created && { alertId }) };
     } finally {
       if (!committed) db.exec('ROLLBACK');
     }

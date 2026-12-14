@@ -9,7 +9,7 @@ const owner = '10000000000000001';
 const other = '10000000000000002';
 const token = 'g'.repeat(43);
 
-async function fixture(t, canWrite = true) {
+async function fixture(t, canWrite = true, ownerCreate = false) {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE saved_searches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, username TEXT,
@@ -20,7 +20,7 @@ async function fixture(t, canWrite = true) {
   CREATE TABLE vehicles (id INTEGER PRIMARY KEY, yard_id INTEGER, vehicle_year INTEGER,
     vehicle_make TEXT, vehicle_model TEXT, row_number INTEGER, vehicle_status TEXT, notes TEXT);`);
   const server = createGarageAlertServer({
-    token, store: createGarageAlertStore(db), allowedIds: new Set([owner, other]), canWrite,
+    token, store: createGarageAlertStore(db), allowedIds: new Set(ownerCreate ? [owner] : [owner, other]), canWrite, ownerCreate,
   }).listen(0, '127.0.0.1');
   t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); db.close(); });
   await once(server, 'listening');
@@ -82,8 +82,9 @@ test('creates validated alerts, deduplicates normalized filters, and fails close
   assert.equal((await request('10000000000000003'))[0], 404);
   const [status, data] = await request(owner, { action: 'create', ...base });
   assert.equal(status, 200);
-  assert.equal(data.alerts[0].frequency, 'daily');
-  assert.deepEqual(await request(owner, { action: 'create', ...base, yards: [1020, 1021], model: 'X-5', id: data.alerts[0].id }),
+  assert.equal((await request(owner))[1].alerts[0].id, data.alertId);
+  assert.equal((await request(owner))[1].alerts[0].frequency, 'daily');
+  assert.deepEqual(await request(owner, { action: 'create', ...base, yards: [1020, 1021], model: 'X-5', id: data.alertId }),
     [409, { error: 'duplicate' }]);
   assert.equal((await request(other, { action: 'create', ...base }))[0], 200);
 
@@ -103,4 +104,19 @@ test('preview uses the bot inventory filters but does not write alerts or return
     count: 1, matches: [{ yard: 'Caldwell', year: 2007, make: 'BMW', model: 'X5', row: 68 }],
   }]);
   assert.deepEqual((await request(owner))[1].alerts, []);
+});
+
+test('owner creation returns the same ID Discord reads; Discord changes are visible on reload', async (t) => {
+  const { db, request } = await fixture(t, false, true);
+  assert.deepEqual((await request(owner))[1].capabilities, { ownerCreate: true });
+  const [status, { alertId }] = await request(owner, { action: 'create', ...base });
+  assert.equal(status, 200);
+  assert.equal(db.prepare('SELECT model FROM saved_searches WHERE user_id = ? AND id = ?').get(owner, alertId).model, 'X5');
+  db.prepare('UPDATE saved_searches SET frequency = ? WHERE id = ?').run('paused', alertId);
+  const current = (await request(owner))[1].alerts[0];
+  assert.equal(current.id, alertId);
+  assert.equal(current.frequency, 'paused');
+  assert.equal((await request(owner, { action: 'delete', id: alertId, revision: current.revision }))[0], 403);
+  assert.equal((await request(other, { action: 'create', ...base }))[0], 404);
+  assert.equal((await request(owner, { action: 'create', ...base }))[0], 409);
 });
