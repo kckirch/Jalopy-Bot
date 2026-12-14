@@ -140,16 +140,17 @@ test('daily notifications preserve explicit family and generation filters withou
   const [existing] = await scenario.getAllSavedSearches();
   const grouped = [
     { ...existing, make: 'BMW', model: 'FAMILY: 3 SERIES', year_range: '2006-2011' },
+    { ...existing, make: 'BMW', model: 'FAMILY: 3 SERIES ; EXCEPT: 328I', year_range: '2006-2011' },
     { ...existing, make: 'BMW', model: 'GENERATION: F3X (APPROX)', year_range: '2012-2019' },
   ];
   scenario.getAllSavedSearches = async () => [existing, ...grouped];
   await runDailySavedSearchScenario(scenario);
-  assert.equal(scenario.dmSends.length, 3);
+  assert.equal(scenario.dmSends.length, 4);
   for (const [index, search] of grouped.entries()) {
     assert.deepEqual(scenario.queryCalls[index + 2], {
       yardId: '1020', make: 'BMW', model: search.model, yearRange: search.year_range, status: 'ACTIVE',
     });
-    assert.ok(scenario.dmSends[index + 1].payload.embeds[0].toJSON().footer.text.includes(search.model));
+    assert.ok(scenario.dmSends[index + 1].payload.embeds[0].toJSON().footer.text.includes(search.model.replace(' ; EXCEPT: 328I', ' (1 excluded)')));
   }
   assert.deepEqual(scenario.queryCalls[0], { yardId: 'ALL', make: 'ANY', model: 'ANY', yearRange: 'ANY', status: 'NEW' });
   assert.equal(scenario.channelSends.length, 1);
