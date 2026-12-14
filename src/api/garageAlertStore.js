@@ -36,11 +36,15 @@ function filters(body) {
   return { ...criteria, yardId, yardName: convertYardIdToLocation(yardId) };
 }
 
+function hasRevision({ id, revision: expected }) {
+  return Number.isSafeInteger(id) && id > 0 && typeof expected === 'string' && /^[\w-]{43}$/.test(expected);
+}
+
 function parseMutation(body) {
   if (!body || !statuses.includes(body.action)) return { status: 400, error: 'invalid' };
   const created = body.action === 'create';
   const preview = body.action === 'preview';
-  if (!created && !preview && (!Number.isSafeInteger(body.id) || body.id < 1 || !/^[\w-]{43}$/.test(body.revision || ''))) {
+  if (!created && !preview && !hasRevision(body)) {
     return { status: 400, error: 'invalid' };
   }
   const needsFilters = created || preview || body.action === 'edit';
