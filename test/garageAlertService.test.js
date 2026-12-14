@@ -147,3 +147,24 @@ test('one broadly scoped BMW family alert matches more than eight models within 
   assert.equal((await request(owner, { action: 'create', ...base, model: '3 SERIES' }))[0], 200);
   assert.equal((await request(owner, { action: 'create', ...base, model: 'EXACT: 3-SERIES' }))[0], 409);
 });
+
+test('family exceptions apply to exact variants without creating individual subscriptions', async (t) => {
+  const { db, request } = await fixture(t);
+  db.exec(`INSERT INTO vehicles VALUES
+    (1, 1021, 2007, 'BMW', '3 SERIES', 68, 'NEW', ''),
+    (2, 1021, 2011, 'BMW', '328I', 69, 'NEW', ''),
+    (3, 1021, 2008, 'BMW', '328I xDrive', 68, 'NEW', ''),
+    (4, 1021, 2008, 'BMW', '330Ci', 68, 'NEW', '');`);
+  const filter = { ...base, model: 'FAMILY: 3 SERIES ; EXCEPT: 330CI,328I' };
+  const [code, preview] = await request(owner, { action: 'preview', ...filter });
+  assert.equal(code, 200);
+  assert.deepEqual(preview.matches.map((row) => row.model).sort(), ['3 SERIES', '328I xDrive']);
+  assert.equal((await request(owner, { action: 'create', ...filter }))[0], 200);
+  const [stored] = (await request(owner))[1].alerts;
+  assert.equal(stored.model, 'FAMILY: 3 SERIES ; EXCEPT: 328I,330CI');
+  assert.equal((await request(owner, { action: 'create', ...filter, model: stored.model }))[0], 409);
+  assert.equal((await request(owner, { action: 'preview', ...filter, model: 'FAMILY: 3 SERIES ; EXCEPT: X5' }))[0], 400);
+  assert.equal((await request(owner, { action: 'edit', ...filter, id: stored.id, revision: stored.revision, model: 'FAMILY: 3 SERIES' }))[0], 200);
+  assert.equal((await request(owner))[1].alerts.length, 1);
+  assert.equal((await request(owner, { action: 'preview', ...filter, model: 'FAMILY: 3 SERIES' }))[1].count, 4);
+});
