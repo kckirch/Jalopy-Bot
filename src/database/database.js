@@ -38,7 +38,17 @@ const CREATE_VEHICLES_TABLE_SQL = `
     date_added TEXT,
     last_updated TEXT,
     notes TEXT,
-    session_id TEXT
+    session_id TEXT,
+    refresh_id TEXT
+  );
+`;
+
+const CREATE_INVENTORY_REFRESHES_SQL = `
+  CREATE TABLE IF NOT EXISTS inventory_refreshes (
+    session_id TEXT NOT NULL,
+    yard_id INTEGER NOT NULL,
+    refresh_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, yard_id)
   );
 `;
 
@@ -95,9 +105,9 @@ function runSQL(sql, params = []) {
   });
 }
 
-function getSavedSearchColumns() {
+function getTableColumns(table) {
   return new Promise((resolve, reject) => {
-    db.all("PRAGMA table_info('saved_searches');", (error, rows) => {
+    db.all(`PRAGMA table_info('${table}');`, (error, rows) => {
       if (error) {
         reject(error);
         return;
@@ -108,15 +118,15 @@ function getSavedSearchColumns() {
   });
 }
 
-async function ensureSavedSearchColumns() {
-  const columns = await getSavedSearchColumns();
+async function ensureColumns(table, required) {
+  const columns = await getTableColumns(table);
   const existingColumns = new Set(columns.map((column) => column.name));
 
-  for (const column of REQUIRED_SAVED_SEARCH_COLUMNS) {
+  for (const column of required) {
     if (!existingColumns.has(column.name)) {
-      console.log(`Adding missing saved_searches column: ${column.name}`);
+      console.log(`Adding missing ${table} column: ${column.name}`);
       await runSQL(
-        `ALTER TABLE saved_searches ADD COLUMN ${column.name} ${column.definition};`
+        `ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.definition};`
       );
     }
   }
@@ -134,7 +144,9 @@ async function setupDatabase() {
     await runSQL(CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL);
     console.log('Scheduled job runs table setup complete.');
 
-    await ensureSavedSearchColumns();
+    await ensureColumns('saved_searches', REQUIRED_SAVED_SEARCH_COLUMNS);
+    await ensureColumns('vehicles', [{ name: 'refresh_id', definition: 'TEXT' }]);
+    await runSQL(CREATE_INVENTORY_REFRESHES_SQL);
   } catch (error) {
     console.error('Database setup failed:', summarizeError(error));
     throw error;

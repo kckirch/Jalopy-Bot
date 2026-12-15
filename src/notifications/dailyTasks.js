@@ -28,7 +28,7 @@ function getNewVehiclesChannelId() {
   return channelId;
 }
 
-async function processSavedSearch(search, summary) {
+async function processSavedSearch(search, summary, sessionID) {
   const frequency = String(search.frequency || 'daily').trim().toLowerCase();
   if (frequency === 'paused') {
     summary.pausedSavedSearches += 1;
@@ -41,7 +41,8 @@ async function processSavedSearch(search, summary) {
     search.make || 'ANY',
     search.model || 'ANY',
     search.year_range || 'ANY',
-    search.status || 'ACTIVE'
+    search.status || 'ACTIVE',
+    search.status === 'NEW' ? sessionID : undefined
   );
   if (results.length > 0) {
     const embeds = buildVehicleEmbeds(results, buildSavedSearchTitle(search), search.status || 'ACTIVE');
@@ -69,7 +70,7 @@ async function processDailySavedSearches({ sessionID = getSessionID() } = {}) {
 
   for (const search of savedSearches) {
     try {
-      await processSavedSearch(search, summary);
+      await processSavedSearch(search, summary, sessionID);
     } catch (error) {
       summary.savedSearchFailures += 1;
       console.error('Error processing saved search:', summarizeError(error));
@@ -81,7 +82,7 @@ async function processDailySavedSearches({ sessionID = getSessionID() } = {}) {
 
 async function notifyNewVehicles({ sessionID = getSessionID() } = {}) {
   const channelId = getNewVehiclesChannelId();
-  const newVehicles = await queryVehicles('ALL', 'ANY', 'ANY', 'ANY', 'NEW');
+  const newVehicles = await queryVehicles('ALL', 'ANY', 'ANY', 'ANY', 'NEW', sessionID);
   const embeds = buildDailyVehicleEmbeds(newVehicles, sessionID);
   const delivery = await sendChannelNotification(client, channelId, embeds, {
     dedupeFooterPrefix: getDailyNotificationFooterPrefix(sessionID),

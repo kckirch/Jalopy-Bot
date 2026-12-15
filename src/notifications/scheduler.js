@@ -1,6 +1,7 @@
+const { randomUUID } = require('node:crypto');
 const cron = require('node-cron');
 const junkyards = require('../config/junkyards');
-const { checkSessionUpdates } = require('./sessionCheck');
+const { beginRefresh, checkSessionUpdates, publishRefresh } = require('./sessionCheck');
 const { processDailySavedSearches } = require('./dailyTasks');
 const {
   claimNotificationRun,
@@ -52,6 +53,8 @@ async function retryOperation(operation, retries, delayMs) {
 
 async function scrapeAllJunkyards(sessionID) {
   return withScrapeLock(`scheduled:${sessionID}`, async () => {
+    await beginRefresh(sessionID);
+    const refreshID = randomUUID();
     const failures = [];
     for (const [junkyardKey, junkyardConfig] of Object.entries(junkyards)) {
       const options = {
@@ -60,6 +63,7 @@ async function scrapeAllJunkyards(sessionID) {
         model: 'ANY',
         sessionID,
         shouldMarkInactive: true,
+        refreshID,
       };
       try {
         console.log(
@@ -83,6 +87,7 @@ async function scrapeAllJunkyards(sessionID) {
         `Scrape failed for ${failures.length} configured junkyard(s).`
       );
     }
+    await publishRefresh(sessionID, refreshID);
   });
 }
 
@@ -94,14 +99,12 @@ async function ensureCurrentInventorySession(
     return { sessionID, scraped: false };
   }
 
-  await retryOperation(
-    () => scrapeAllJunkyards(sessionID),
-    retries,
-    retryDelayMs
-  );
-  if (!(await checkSessionUpdates({ sessionID }))) {
-    throw new Error('Inventory session remains incomplete after scraping.');
-  }
+  await retryOperation(async () => {
+    await scrapeAllJunkyards(sessionID);
+    if (!(await checkSessionUpdates({ sessionID }))) {
+      throw new Error('Inventory session remains incomplete after scraping.');
+    }
+  }, retries, retryDelayMs);
   return { sessionID, scraped: true };
 }
 
@@ -117,7 +120,8 @@ async function markJobFailedPreservingError(sessionID, originalError) {
   throw originalError;
 }
 
-async function runDailyNotificationJob(sessionID) {
+async function runDailyNotificationJob(sessionID, options) {
+  await ensureCurrentInventorySession(sessionID, options);
   const existing = await getNotificationRun(sessionID);
   if (isTerminalNotificationStatus(existing?.status)) {
     return { status: 'already-completed', summary: existing.summary };
@@ -149,14 +153,11 @@ async function recoverDueScheduledJobs({
     return { status: 'not-due', sessionID: context.sessionID };
   }
 
-  await ensureCurrentInventorySession(context.sessionID, {
-    retries,
-    retryDelayMs,
-  });
   if (context.minuteOfDay < NOTIFICATION_DUE_MINUTE) {
+    await ensureCurrentInventorySession(context.sessionID, { retries, retryDelayMs });
     return { status: 'inventory-ready', sessionID: context.sessionID };
   }
-  return runDailyNotificationJob(context.sessionID);
+  return runDailyNotificationJob(context.sessionID, { retries, retryDelayMs });
 }
 
 async function runMissedMorningJobs({
@@ -164,8 +165,7 @@ async function runMissedMorningJobs({
   retries = 3,
   retryDelayMs = 5000,
 } = {}) {
-  await ensureCurrentInventorySession(sessionID, { retries, retryDelayMs });
-  return runDailyNotificationJob(sessionID);
+  return runDailyNotificationJob(sessionID, { retries, retryDelayMs });
 }
 
 async function runCronOperation(label, operation) {

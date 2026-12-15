@@ -38,7 +38,11 @@ async function withSchedulerMocks(mocks, runTest) {
   replaceModule(dailyTasksPath, {
     processDailySavedSearches: mocks.processDailySavedSearches,
   });
-  replaceModule(sessionCheckPath, { checkSessionUpdates: mocks.checkSessionUpdates });
+  replaceModule(sessionCheckPath, {
+    checkSessionUpdates: mocks.checkSessionUpdates,
+    beginRefresh: async () => {},
+    publishRefresh: async () => {},
+  });
   replaceModule(ledgerPath, {
     claimNotificationRun: mocks.claimNotificationRun,
     failNotificationRun: mocks.failNotificationRun,
