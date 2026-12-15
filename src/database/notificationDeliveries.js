@@ -33,6 +33,10 @@ async function recordResult(key, hash, confirmed, sent) {
   if (!row) throw new Error('Notification receipt could not be recorded.');
 }
 
+function isDefiniteRejection(error) {
+  return error?.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
 function createDeliveryTracker(sessionID, attemptID) {
   return {
     async sent(searchId) {
@@ -60,7 +64,7 @@ function createDeliveryTracker(sessionID, attemptID) {
         try {
           await send(part);
         } catch (error) {
-          if (error?.status >= 400 && error.status < 500 && error.status !== 408) {
+          if (isDefiniteRejection(error)) {
             await recordResult(key, hash, part, false);
           }
           throw error;

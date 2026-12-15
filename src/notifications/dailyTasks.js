@@ -37,22 +37,19 @@ async function processSavedSearch(search, summary, sessionID, tracker) {
 
   summary.processedSavedSearches += 1;
   if (await tracker?.sent(search.id)) return;
+  const criteria = {
+    make: search.make || 'ANY', model: search.model || 'ANY',
+    yearRange: search.year_range || 'ANY', status: search.status || 'ACTIVE',
+  };
   const results = await queryVehicles(
-    search.yard_id,
-    search.make || 'ANY',
-    search.model || 'ANY',
-    search.year_range || 'ANY',
-    search.status || 'ACTIVE',
-    search.status === 'NEW' ? sessionID : undefined
+    search.yard_id, criteria.make, criteria.model, criteria.yearRange, criteria.status,
+    criteria.status === 'NEW' ? sessionID : undefined
   );
   if (results.length > 0) {
-    const embeds = buildVehicleEmbeds(results, buildSavedSearchTitle(search), search.status || 'ACTIVE');
+    const embeds = buildVehicleEmbeds(results, buildSavedSearchTitle(search), criteria.status);
     const label = alertLabel(search.make, search.model, search.year_range);
     const kind = search.status === 'NEW' ? 'New arrival' : 'Alert match';
-    const websiteUrl = inventoryWebsiteUrl({ yardId: search.yard_id, vehicles: results }, {
-      make: search.make || 'ANY', model: search.model || 'ANY',
-      yearRange: search.year_range || 'ANY', status: search.status || 'ACTIVE',
-    });
+    const websiteUrl = inventoryWebsiteUrl({ yardId: search.yard_id, vehicles: results }, criteria);
     const sent = await sendUserNotification(
       client, search.user_id, embeds, `${kind}: ${label}`, search.id, websiteUrl, tracker
     );
