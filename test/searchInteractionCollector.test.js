@@ -119,17 +119,49 @@ test('createSearchState queries normalized criteria and loads model suggestions'
   assert.deepEqual(suggestionCalls, [
     ['TOYOTA', 'CAMRY', 'ALL', 8],
   ]);
-  assert.deepEqual(state, {
+  assert.equal(state.pages.at(0), undefined);
+  assert.deepEqual({ ...state, pages: state.pages.length }, {
     location: 'boise',
     yardId: 1020,
     vehicles: [],
     suggestedModels: ['CAMRY SOLARA'],
-    cards: [],
+    pages: 0,
     knownModel: false,
     groups: getSearchGroups('TOYOTA', 'CAMRY'),
     currentPage: 0,
     totalPages: 0,
   });
+});
+
+test('a broad search builds just the requested page and drops the rows on expiry', async (t) => {
+  const { EmbedBuilder } = require('discord.js');
+  const { YARDS } = require('../src/config/yards');
+  const format = t.mock.method(EmbedBuilder.prototype, 'setTitle');
+  const vehicles = Array.from({ length: 3000 }, (_, i) => ({
+    ...makeVehicle(i), yard_name: YARDS[i % 6].databaseName, vehicle_status: 'ACTIVE',
+  }));
+  const state = await createSearchState('all', criteria, { queryVehicles: async () => vehicles });
+  assert.equal(state.totalPages, 120);
+  assert.equal(format.mock.callCount(), 0);
+  const first = buildSearchViewPayload(state, criteria);
+  assert.equal(first.embeds.length, 1);
+  assert.equal(format.mock.callCount(), 1);
+  const collector = attachTestCollector(makeMessage(), state);
+  const move = async (action) => {
+    const interaction = makeActionInteraction(action);
+    await collector.emitCollect(interaction);
+    return interaction.updates[0].embeds[0].toJSON();
+  };
+  assert.equal((await move('next')).footer.text, 'Page 2 of 120');
+  assert.deepEqual(await move('previous'), first.embeds[0].toJSON());
+  state.currentPage = state.totalPages - 2;
+  assert.equal((await move('next')).footer.text, 'Page 120 of 120');
+  assert.equal((await move('next')).footer.text, 'Page 120 of 120');
+  assert.equal(format.mock.callCount(), 5);
+  await collector.emitEnd();
+  assert.equal(state.pages, null);
+  assert.deepEqual(state.vehicles, []);
+  assert.equal(vehicles.length, 3000);
 });
 
 test('collector owns pagination state and enforces its owner filter', async () => {

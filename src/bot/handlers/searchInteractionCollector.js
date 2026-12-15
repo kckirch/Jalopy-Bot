@@ -90,6 +90,9 @@ function attachSearchInteractionCollector(
     });
   }
   async function clearExpiredControls() {
+    // A pending edit modal may outlive the results. Reopen only needs the filters.
+    session.searchState.pages = null;
+    session.searchState.vehicles = [];
     try {
       await editReply({
         content: 'Search expired · Reopen to refresh these results with the same filters.',

@@ -179,6 +179,7 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
   let busy = false;
   let expired = false;
   async function clearExpiredControls() {
+    session.showSaved();
     try {
       await interaction.editReply({
         content: 'Alert manager expired · Your saved alerts haven’t changed.',

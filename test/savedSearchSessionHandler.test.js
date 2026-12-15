@@ -40,7 +40,10 @@ test('run switches to search-style results with pagination controls', async () =
   );
 });
 
-test('result pagination remains inside the active session', async () => {
+test('result pagination stays lazy and releases the active session on expiry', async (t) => {
+  const { SavedSearchSession } = require('../src/bot/utils/savedSearchSession');
+  const { EmbedBuilder } = require('discord.js');
+  const activated = t.mock.method(SavedSearchSession.prototype, 'activateResults');
   const interaction = makeInteraction('user-results-pages');
   const updates = [];
   const runCommand = createSavedSearchCommand({
@@ -50,6 +53,7 @@ test('result pagination remains inside the active session', async () => {
   });
 
   await runCommand(interaction);
+  const format = t.mock.method(EmbedBuilder.prototype, 'setTitle');
   await emitCollectorAction(interaction, {
     customId: getButtonByLabel(interaction.editReplyCalls[0], 'View matches').data
       .custom_id,
@@ -58,6 +62,9 @@ test('result pagination remains inside the active session', async () => {
       updates.push(payload);
     },
   });
+  assert.equal(format.mock.callCount(), 1);
+  const session = activated.mock.calls[0].this;
+  assert.equal(session.hasResults(), true);
   await emitCollectorAction(interaction, {
     customId: getButtonByLabel(updates[0], 'Next').data.custom_id,
     userId: 'user-results-pages',
@@ -77,6 +84,9 @@ test('result pagination remains inside the active session', async () => {
     updates.map((payload) => payload.embeds[0].data.footer.text),
     ['Page 1 of 2', 'Page 2 of 2', 'Page 1 of 2']
   );
+  assert.equal(format.mock.callCount(), 3);
+  await interaction.__collector.emitEnd([], 'time');
+  assert.equal(session.hasResults(), false);
 });
 
 test('stale result controls and unknown actions receive bounded replies', async () => {

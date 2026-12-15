@@ -18,7 +18,7 @@ function buildSearchPage(searchState, criteria) {
     return new EmbedBuilder().setColor(0x0099ff).setTitle('Let’s fix this search')
       .setDescription(searchState.validationError.message);
   }
-  const card = searchState.cards?.[searchState.currentPage];
+  const card = searchState.pages?.at(searchState.currentPage);
   if (card) return card;
   const embed = buildSearchResultsEmbed({
     location: searchState.location,

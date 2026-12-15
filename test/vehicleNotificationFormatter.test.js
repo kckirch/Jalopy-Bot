@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   buildDailyVehicleEmbeds,
+  buildMatchPages,
   buildSavedSearchTitle,
   buildVehicleEmbeds,
 } = require('../src/notifications/vehicleNotificationFormatter');
@@ -157,4 +158,30 @@ test('daily content IDs are stable across query order and change with content', 
 
   assert.equal(orderedFooter, reversedFooter);
   assert.notEqual(orderedFooter, changedFooter);
+});
+
+test('interactive pages and delivered matches agree at count, length, yard and arrival boundaries', () => {
+  const row = { yard_name: 'BOISE', vehicle_make: 'BMW', vehicle_year: 2010, vehicle_model: '328I', vehicle_status: 'ACTIVE' };
+  const rows = Array.from({ length: 26 }, (_, i) => ({ ...row, row_number: i + 1 }));
+  assert.equal(buildMatchPages(rows.slice(0, 25)).length, 1);
+  assert.equal(buildMatchPages(rows).length, 2);
+  const mixed = [
+    ...rows, { ...row, vehicle_status: 'NEW' }, { ...row, yard_name: 'NAMPA' },
+    ...[1, 2].map(row_number => ({ ...row, yard_name: 'CALDWELL', notes: 'x'.repeat(2100), row_number })),
+  ];
+  const pages = buildMatchPages(mixed);
+  const batch = buildVehicleEmbeds(mixed, 'Matches', 'ACTIVE');
+  assert.equal(pages.length, 6);
+  assert.equal(batch.length, pages.length);
+  assert.equal(pages.at(0).data.author.name, 'New arrivals');
+  assert.equal(pages.at(1).data.author.name, 'Still available');
+  const counts = batch.map((card, i) => {
+    const page = pages.at(i).toJSON();
+    assert.ok(page.description.length <= 4096);
+    const delivered = card.toJSON();
+    delivered.footer.text = `Page ${i + 1} of 6`;
+    assert.deepEqual(page, delivered);
+    return page.description.split('•').length - 1;
+  });
+  assert.deepEqual(counts, [1, 25, 1, 1, 1, 1]);
 });
