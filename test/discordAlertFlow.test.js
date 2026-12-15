@@ -414,3 +414,23 @@ test('a missing alert never produces a success message or changes another row', 
   assert.doesNotMatch(result.content, /Alert removed/);
   assert.deepEqual((await searches.getSavedSearches('flow-user')).map(row => row.id), [other]);
 });
+
+test('the excluded variant identifies the alert through Keep and Remove', async () => {
+  const add = (model) => searches.addSavedSearch('flow-user', 'Fixture', '1020', 'Boise', 'BMW',
+    'FAMILY: 3 SERIES ; EXCEPT: ' + model, '2000-2012', 'ACTIVE', '');
+  const keep = await add('330CI');
+  await add('328I');
+  const manager = makeManager('flow-user');
+  await handleSavedSearchCommand(manager);
+  const first = await click(manager, manager.editReplyCalls[0], 'Delete');
+  assert.match(first.embeds[0].data.description, /330CI/);
+  const details = await click(manager, first, 'Keep Alert');
+  assert.match(details.embeds[0].data.description, /330CI/);
+  const next = await click(manager, details, 'Next alert');
+  const second = await click(manager, next, 'Delete');
+  assert.match(second.embeds[0].data.description, /328I/);
+  assert.doesNotMatch(second.embeds[0].data.description, /330CI/);
+  const remaining = await click(manager, second, 'Remove Alert');
+  assert.match(remaining.embeds[0].data.description, /330CI/);
+  assert.deepEqual((await searches.getSavedSearches('flow-user')).map((row) => row.id), [keep]);
+});
