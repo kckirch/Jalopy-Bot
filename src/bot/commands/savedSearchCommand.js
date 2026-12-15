@@ -19,6 +19,7 @@ function loadDefaultDependencies() {
     startSavedSearchSession(interaction, savedSearches) {
       return startSavedSearchSession(interaction, savedSearches, {
         deleteSavedSearch,
+        getSavedSearches,
         getModelSuggestionsForNoResults,
         queryVehicles,
         setSavedSearchFrequency,

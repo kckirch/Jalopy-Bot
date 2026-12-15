@@ -210,7 +210,8 @@ test('getSavedSearches supports yard filter and deleteSavedSearch removes row', 
   assert.equal(boiseOnly.length, 1);
   assert.equal(boiseOnly[0].yard_name, 'BOISE');
 
-  await savedSearchManager.deleteSavedSearch(boiseOnly[0].id);
+  assert.equal(await savedSearchManager.deleteSavedSearch('other-user', boiseOnly[0]), undefined);
+  await savedSearchManager.deleteSavedSearch('user-3', boiseOnly[0]);
 
   const remaining = await savedSearchManager.getSavedSearches('user-3');
   assert.equal(remaining.length, 1);
@@ -246,7 +247,11 @@ test('setSavedSearchFrequency persists the selected frequency', async () => {
     ''
   );
 
-  await savedSearchManager.setSavedSearchFrequency(insertedId, 'paused');
+  const [shown] = await savedSearchManager.getSavedSearches('user-frequency');
+  assert.equal(shown.id, insertedId);
+  assert.equal(await savedSearchManager.setSavedSearchFrequency('other-user', shown, 'paused'), undefined);
+  await savedSearchManager.setSavedSearchFrequency('user-frequency', shown, 'paused');
+  assert.equal(await savedSearchManager.deleteSavedSearch('user-frequency', shown), undefined);
 
   const rows = await savedSearchManager.getSavedSearches('user-frequency');
   assert.equal(rows.length, 1);
@@ -286,8 +291,8 @@ test('findExistingSearch rejects and redacts database lookup failures', async ()
 
 test('frequency updates and deletes reject and redact database write failures', async () => {
   const privateErrorDetails = 'private-user /home/kc/private-write';
-  const originalRun = db.run.bind(db);
-  db.run = function runWithFailure(_sql, _params, callback) {
+  const originalGet = db.get.bind(db);
+  db.get = function getWithFailure(_sql, _params, callback) {
     callback(new Error(privateErrorDetails));
     return this;
   };
@@ -295,11 +300,11 @@ test('frequency updates and deletes reject and redact database write failures', 
   try {
     const consoleCalls = await captureConsole(async () => {
       await assert.rejects(
-        savedSearchManager.setSavedSearchFrequency(123, 'paused'),
+        savedSearchManager.setSavedSearchFrequency('fixture', { id: 123 }, 'paused'),
         (error) => error.message === privateErrorDetails
       );
       await assert.rejects(
-        savedSearchManager.deleteSavedSearch(123),
+        savedSearchManager.deleteSavedSearch('fixture', { id: 123 }),
         (error) => error.message === privateErrorDetails
       );
     });
@@ -309,7 +314,7 @@ test('frequency updates and deletes reject and redact database write failures', 
     assert.match(logOutput, /Error deleting saved search: Error/);
     assert.equal(logOutput.includes(privateErrorDetails), false);
   } finally {
-    db.run = originalRun;
+    db.get = originalGet;
   }
 });
 

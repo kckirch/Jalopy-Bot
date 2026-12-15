@@ -17,8 +17,10 @@ test('pause toggles alerts and persists the paused frequency', async () => {
     getSavedSearches: async () => [
       createSavedSearch({ id: 55, make: 'HONDA', model: 'CIVIC' }),
     ],
-    async setSavedSearchFrequency(searchId, frequency) {
-      frequencyUpdates.push([searchId, frequency]);
+    async setSavedSearchFrequency(user, search, frequency) {
+      assert.equal(user, 'user-pause-test');
+      frequencyUpdates.push([search.id, frequency]);
+      return { ...search, frequency };
     },
   });
 
@@ -47,8 +49,10 @@ test('delete removes the final saved search and clears the message', async () =>
     getSavedSearches: async () => [
       createSavedSearch({ id: 42, make: 'HONDA', model: 'CIVIC' }),
     ],
-    async deleteSavedSearch(id) {
-      deleteCalls.push(id);
+    async deleteSavedSearch(user, search) {
+      assert.equal(user, 'user-delete-test');
+      deleteCalls.push(search.id);
+      return search;
     },
   });
 
@@ -100,13 +104,15 @@ test('collector action failures are redacted and receive a bounded reply', async
   });
 
   await runCommand(interaction);
+  let confirmation;
   await emitCollectorAction(interaction, {
+    async onUpdate(payload) { confirmation = payload; },
     customId: 'delete:0:81',
     userId: 'user-collector-error',
   });
   const consoleCalls = await captureConsole(() =>
     emitCollectorAction(interaction, {
-      customId: 'confirm-delete:0:81',
+      customId: getButtonByLabel(confirmation, 'Remove Alert').data.custom_id,
       userId: 'user-collector-error',
       async onReply(payload) {
         buttonReplies.push(payload);
