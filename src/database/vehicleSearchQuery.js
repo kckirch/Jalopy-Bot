@@ -1,6 +1,6 @@
 const { getSearchGroup, isSearchGroupFilter } = require('./vehicleSearchGroups');
 const {
-  buildNormalizedSqlExpression, getExactModelToken, getMakeVariations, getModelFamilyMakes, getModelVariations,
+  getExactModelToken, getMakeVariations, getModelFamilyMakes, getModelVariations,
   normalizeModelForLooseComparison, parseYardIds, parseYearInput,
 } = require('./vehicleSearchNormalization');
 
@@ -11,26 +11,36 @@ const STATUS_CONDITIONS = new Map([
 
 function buildModelFilter(make, model) {
   const exact = getExactModelToken(model);
-  if (exact !== null) {
-    return { condition: `${buildNormalizedSqlExpression('vehicle_model')} = ?`, params: [exact] };
+  if (exact !== null) return { tokens: [exact], matches: (key) => key === exact };
+  const tokens = getModelVariations(model, make);
+  if (make === 'JEEP' && tokens[0] === 'CHEROKEE') {
+    return { tokens, matches: (key) => key.includes('CHEROKEE') && !key.includes('GRANDCHEROKEE') };
   }
-  if (make === 'JEEP' && model === 'CHEROKEE') {
-    return { condition: 'vehicle_model LIKE ? AND vehicle_model NOT LIKE ?', params: ['%CHEROKEE%', '%GRAND CHEROKEE%'] };
-  }
-  const models = getModelVariations(model, make);
-  const normalizedSql = buildNormalizedSqlExpression('vehicle_model');
-  const modelConditions = models.map(() => `${normalizedSql} LIKE ?`);
-  const params = [...models];
-  // With no make selected, retain literal matches and expand each family only within its make.
-  if (make === 'ANY') {
-    for (const familyMake of getModelFamilyMakes(model)) {
-      const familyMakes = getMakeVariations(familyMake);
-      const familyModels = getModelVariations(model, familyMake);
-      modelConditions.push(`((${familyMakes.map(() => 'vehicle_make LIKE ?').join(' OR ')}) AND (${familyModels.map(() => `${normalizedSql} LIKE ?`).join(' OR ')}))`);
-      params.push(...familyMakes, ...familyModels);
-    }
-  }
-  return { condition: `(${modelConditions.join(' OR ')})`, params };
+  // When no make is specified, a family shortcut only expands within its own make.
+  const families = (make === 'ANY' ? getModelFamilyMakes(model) : []).map((family) => ({
+    makes: getMakeVariations(family).map(normalizeModelForLooseComparison),
+    variants: getModelVariations(model, family),
+  }));
+  return {
+    tokens: [...tokens, ...families.flatMap(({ variants }) => variants)],
+    matches(key, row) {
+      if (tokens.some((token) => key.includes(token))) return true;
+      if (!families.length) return false;
+      const listedMake = normalizeModelForLooseComparison(row.vehicle_make);
+      return families.some(({ makes, variants }) =>
+        makes.some((alias) => listedMake.includes(alias)) && variants.some((token) => key.includes(token)));
+    },
+  };
+}
+
+// Limit candidate rows in SQLite without guessing which punctuation appears between
+// letters. Both SQLite drivers then compare complete keys using the same JS function.
+function candidateFilter(tokens) {
+  const patterns = [...new Set(tokens.map((token) => `%${token.slice(0, 3).split('').join('%')}%`))];
+  const terms = patterns.map(() => 'vehicle_model LIKE ?');
+  // Non-ASCII case conversions can expand to several letters.
+  terms.push("vehicle_model GLOB '*[^ -~]*'");
+  return { condition: `(${terms.join(' OR ')})`, params: patterns };
 }
 
 function buildVehicleQuery(yardId, make, model, yearInput, status) {
@@ -59,8 +69,9 @@ function buildVehicleQuery(yardId, make, model, yearInput, status) {
     params.push(...group.years);
   }
 
-  if (model !== 'ANY' && !group) {
-    const filter = buildModelFilter(make, model);
+  const selection = model !== 'ANY' && !group ? buildModelFilter(make, model) : null;
+  if (selection) {
+    const filter = candidateFilter(selection.tokens);
     conditions.push(filter.condition);
     params.push(...filter.params);
   }
@@ -71,17 +82,15 @@ function buildVehicleQuery(yardId, make, model, yearInput, status) {
     params.push(...yearData.params);
   }
   const sql = `SELECT * FROM vehicles WHERE ${conditions.join(' AND ')}`;
-  return { sql, params, group };
+  return { sql, params, group, selection };
 }
 
-function finishVehicleQuery(rows, group) {
-  // Opt-in groups filter the make/year/yard/status subset in JS.
-  return group
-    ? rows.filter((row) => {
-      const token = normalizeModelForLooseComparison(row.vehicle_model);
-      return group.pattern.test(token) && !group.excluded?.has(token);
-    })
-    : rows;
+function finishVehicleQuery(rows, { group, selection }) {
+  if (!group && !selection) return rows;
+  return rows.filter((row) => {
+    const key = normalizeModelForLooseComparison(row.vehicle_model);
+    return group ? group.pattern.test(key) && !group.excluded?.has(key) : selection.matches(key, row);
+  });
 }
 
 module.exports = { buildVehicleQuery, finishVehicleQuery };

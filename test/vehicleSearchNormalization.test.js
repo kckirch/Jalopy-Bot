@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { captureConsole, joinedConsoleText } = require('../test-support/consoleCapture');
 const {
-  buildNormalizedSqlExpression,
+  getExactModelToken,
   getMakeVariations,
   getModelVariations,
   normalizeModelForLooseComparison,
@@ -11,14 +11,13 @@ const {
   scoreModelSuggestion,
 } = require('../src/database/vehicleSearchNormalization');
 
-test('model normalization removes punctuation consistently in JavaScript and SQL', () => {
+test('exact criteria and listing names share a punctuation-insensitive key', () => {
   assert.equal(normalizeModelForLooseComparison(' RX-7 / sport '), 'RX7SPORT');
-
-  const sqlExpression = buildNormalizedSqlExpression('vehicle_model');
-  for (const character of [' ', '-', '/', '.', '_', '&']) {
-    assert.equal(sqlExpression.includes(`'${character}'`), true, character);
+  for (const name of ["Civic (Hybrid)", "Civic.hybrid", "CIVIC_hYbRiD", "Civic—Hybrid",
+    "CIVIC [HYBRID]", "Civic / Hybrid", "Civic&Hybrid", "CIVIC'HYBRID"]) {
+    assert.equal(normalizeModelForLooseComparison(name), 'CIVICHYBRID');
+    assert.equal(getExactModelToken(`exact: ${name}`), 'CIVICHYBRID');
   }
-  assert.match(sqlExpression, /^REPLACE\(/);
 });
 
 test('year parsing preserves valid ranges and individual years', () => {
@@ -52,14 +51,14 @@ test('yard parsing handles scalar, list, and invalid input shapes', async () => 
   assert.equal(logOutput.includes(privateValue.path), false);
 });
 
-test('make and model aliases produce wildcard query values', () => {
+test('make aliases supply SQL patterns and models supply comparison keys', () => {
   assert.deepEqual(getMakeVariations('Chevrolet'), [
     '%chevrolet%',
     '%chevy%',
     '%chev%',
   ]);
-  assert.deepEqual(getModelVariations('F150'), ['%F150%']);
-  assert.deepEqual(getModelVariations('RX7'), ['%RX7%']);
+  assert.deepEqual(getModelVariations('F150'), ['F150']);
+  assert.deepEqual(getModelVariations('RX7'), ['RX7']);
 });
 
 test('model suggestion scoring prefers exact and normalized matches', () => {

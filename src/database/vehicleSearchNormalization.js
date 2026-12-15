@@ -41,18 +41,6 @@ function getExactModelToken(model) {
   return /^EXACT:/i.test(source) ? normalizeModelForLooseComparison(source.slice(6)) : null;
 }
 
-function buildNormalizedSqlExpression(columnName = 'vehicle_model') {
-  let expression = `UPPER(${columnName})`;
-  const removableCharacters = [' ', '-', '/', '.', '_', "'", '&'];
-
-  for (const character of removableCharacters) {
-    const sqlCharacter = character === "'" ? "''" : character;
-    expression = `REPLACE(${expression}, '${sqlCharacter}', '')`;
-  }
-
-  return expression;
-}
-
 function parseYearInput(yearInput, { strict = false } = {}) {
   const input = String(yearInput || '').trim().toUpperCase();
   if (input === '' || input === 'ANY') {
@@ -148,7 +136,7 @@ function getModelVariations(model, make = 'ANY') {
   const families = MODEL_FAMILIES[reverseMakeAliases[normalizedMake] || normalizedMake] || {};
   const family = Object.keys(families).find((name) => normalizeModelForLooseComparison(name) === normalized);
   // Normalized substring matching already covers format variants and X/IS/RX etc.
-  return [normalized, ...(families[family] || [])].map((alias) => `%${normalizeModelForLooseComparison(alias)}%`);
+  return [normalized, ...(families[family] || [])].map(normalizeModelForLooseComparison);
 }
 
 function isOneEditApart(left, right) {
@@ -222,7 +210,6 @@ function getMakeSuggestions(input, limit = 5) {
 }
 
 module.exports = {
-  buildNormalizedSqlExpression,
   getExactModelToken,
   getMakeVariations,
   getMakeSuggestions,

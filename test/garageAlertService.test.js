@@ -168,3 +168,17 @@ test('family exceptions apply to exact variants without creating individual subs
   assert.equal((await request(owner))[1].alerts.length, 1);
   assert.equal((await request(owner, { action: 'preview', ...filter, model: 'FAMILY: 3 SERIES' }))[1].count, 4);
 });
+
+test('literal punctuation and the Cherokee exception also apply to saved alert previews', async (t) => {
+  const { db, request } = await fixture(t);
+  db.exec(`INSERT INTO vehicles VALUES
+    (1, 1021, 2007, 'HONDA', 'CIVIC (HYBRID)', 51, 'NEW', ''),
+    (2, 1021, 2007, 'HONDA', 'CIVIC', 52, 'NEW', ''),
+    (3, 1021, 2007, 'JEEP', 'GRAND-CHEROKEE', 53, 'NEW', ''),
+    (4, 1021, 2007, 'JEEP', 'CHEROKEE', 54, 'NEW', '');`);
+  for (const [make, model, row] of [['HONDA', 'EXACT: CIVIC (HYBRID)', 51], ['JEEP', 'CHEROKEE', 54]]) {
+    const [status, result] = await request(owner, { ...base, action: 'preview', make, model });
+    assert.equal(status, 200);
+    assert.deepEqual(result.matches.map((match) => match.row), [row]);
+  }
+});

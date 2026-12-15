@@ -58,11 +58,12 @@ function parseMutation(body) {
 
 function previewMatches(db, criteria) {
   const { yardId, make, model, yearRange, status } = criteria;
-  const { sql, params, group } = buildVehicleQuery(yardId, make, model, yearRange, status);
+  const query = buildVehicleQuery(yardId, make, model, yearRange, status);
+  const { sql, params } = query;
   // Restrict projection to public inventory fields. The Discord query still
   // determines matching make aliases, model families, years, yards and status.
   const projection = 'SELECT yard_id, vehicle_year, vehicle_make, vehicle_model, row_number FROM';
-  const rows = finishVehicleQuery(db.prepare(sql.replace('SELECT * FROM', projection)).all(...params), group);
+  const rows = finishVehicleQuery(db.prepare(sql.replace('SELECT * FROM', projection)).all(...params), query);
   return { status: 200, count: rows.length, matches: rows.slice(0, 8).map((row) => ({
     yard: yards[row.yard_id] || 'Yard not specified', year: row.vehicle_year, make: row.vehicle_make,
     model: row.vehicle_model, row: row.row_number,

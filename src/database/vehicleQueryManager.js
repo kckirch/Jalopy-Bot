@@ -27,7 +27,7 @@ async function queryVehicles(yardId, make, model, yearInput, status) {
   const query = buildVehicleQuery(yardId, make, model, yearInput, status);
   if (!query) return [];
   const rows = await queryAll(query.sql, query.params, 'Failed to query vehicles:');
-  return finishVehicleQuery(rows, query.group);
+  return finishVehicleQuery(rows, query);
 }
 
 function getModelSuggestionsForNoResults(
