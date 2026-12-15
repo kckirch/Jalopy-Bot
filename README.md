@@ -159,7 +159,9 @@ checks current DM permissions, not future delivery or scheduler health.
 Search controls expire after two minutes and can only be used by the person
 who ran the command. Each search message has its own independent session.
 Expiration does not pause or delete an alert; rerun `/search` or `/savedsearch`
-to reopen controls.
+to reopen controls. Saved alert details and removal prompts list every excluded
+model. If the alert changed since you opened it, review its current settings
+before pausing, resuming or confirming removal again.
 Edit dialogs wait up to 90 seconds for a submission. If the search expires first,
 submitting within that window shows a private expiry notice and changes nothing.
 

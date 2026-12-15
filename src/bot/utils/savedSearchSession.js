@@ -1,9 +1,10 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { revision } = require('../../database/savedSearchRevision');
 const { alertLabel } = require('../../utils/alertLabel');
 const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { YARDS } = require('../../config/yards');
 const { convertYardIdToLocation } = require('./locationUtils');
-const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
+const { describeSearchGroup, splitSearchGroup } = require('../../database/vehicleSearchGroups');
 const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 
 const ALL_YARD_IDS_CANONICAL = Object.freeze(
@@ -62,7 +63,8 @@ function inferSearchLocation(yardId) {
 
 function buildSavedSearchComponents(currentIndex, totalCount, currentSearch) {
   const button = (action, label, style = ButtonStyle.Secondary) => new ButtonBuilder()
-    .setCustomId(`${action}:${currentIndex}:${currentSearch.id}`).setLabel(label).setStyle(style);
+    .setCustomId(`${action}:${currentIndex}:${currentSearch.id}${action === 'pause' ? ':' + revision(currentSearch) : ''}`)
+    .setLabel(label).setStyle(style);
   const paused = normalizeFrequency(currentSearch.frequency) === 'paused';
   const rows = [new ActionRowBuilder().addComponents(
     button('run', 'View matches', ButtonStyle.Primary),
@@ -106,7 +108,7 @@ function buildSearchResultsComponents(
         .setLabel('Delete')
         .setStyle(ButtonStyle.Danger),
       new ButtonBuilder()
-        .setCustomId(`pause:${currentIndex}:${currentSearch.id}`)
+        .setCustomId(`pause:${currentIndex}:${currentSearch.id}:${revision(currentSearch)}`)
         .setLabel(isPaused ? 'Resume Alerts' : 'Pause Alerts')
         .setStyle(ButtonStyle.Secondary)
     ),
@@ -124,11 +126,14 @@ function buildSavedSearchEmbed(search, currentIndex, totalCount) {
   const yard = location === 'all' ? 'All yards' : location === 'treasurevalleyyards'
     ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name || 'Unknown yard';
   const groupNote = describeSearchGroup(search.make, search.model);
+  const excluded = splitSearchGroup(search.model)?.excluded;
+  // The saved filter is capped at 2,000 characters. The description has room for every variant.
+  const exceptions = excluded?.length ? `**Excluded models**\n${excluded.join(', ')}` : '';
   const embed = new EmbedBuilder()
     .setColor(paused ? 0x64748b : 0x1abc9c)
     .setAuthor({ name: paused ? 'Saved alert · DMs paused' : 'Saved alert · Daily DM' })
     .setTitle(alertLabel(search.make, search.model, search.year_range).slice(0, 256))
-    .setDescription([yard, describeAlertDelivery(search.status), groupNote].filter(Boolean).join('\n\n'));
+    .setDescription([yard, describeAlertDelivery(search.status), exceptions, groupNote].filter(Boolean).join('\n\n'));
   if (totalCount > 1) embed.setFooter({ text: `Alert ${currentIndex + 1} of ${totalCount}` });
   return embed;
 }
@@ -198,6 +203,11 @@ class SavedSearchSession {
     return true;
   }
 
+  refresh(index, current) {
+    this.#savedSearches[index] = current;
+    this.showSaved(index);
+  }
+
   remove(index) {
     const removalIndex = this.#clampIndex(index);
     const [removedSearch] = this.#savedSearches.splice(removalIndex, 1);
@@ -230,7 +240,7 @@ class SavedSearchSession {
       content: 'Remove this saved alert? This will not remove any inventory. Choose Keep Alert to cancel.',
       embeds: [buildSavedSearchEmbed(search, index, this.#savedSearches.length)],
       components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`confirm-delete:${index}:${search.id}`)
+        new ButtonBuilder().setCustomId(`confirm-delete:${index}:${search.id}:${revision(search)}`)
           .setLabel('Remove Alert').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId(`back:${index}:${search.id}`)
           .setLabel('Keep Alert').setStyle(ButtonStyle.Secondary)

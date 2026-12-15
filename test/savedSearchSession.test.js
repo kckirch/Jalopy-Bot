@@ -177,3 +177,37 @@ test('result views infer canonical aggregate, single, and fallback locations', (
     assert.match(card.fields[0].value, /CAMRY/);
   }
 });
+
+test('details and confirmation show complete exclusion lists while retaining the delivery and yard', () => {
+  const common = Array.from({ length: 95 }, (_, i) => `${300 + i}${'X'.repeat(16)}`);
+  const descriptions = ['395CI', '395I'].map((last) => {
+    const excluded = [...common, last];
+    const model = 'FAMILY: 3 SERIES ; EXCEPT: ' + excluded.join(',');
+    assert.ok(model.length > 1900 && model.length <= 2000);
+    const session = new SavedSearchSession([
+      createSavedSearch({ make: 'BMW', model, frequency: 'paused', status: 'NEW' }),
+    ]);
+    const details = session.buildSavedViewPayload().embeds[0].toJSON();
+    const prompt = session.buildDeleteConfirmationPayload(0).embeds[0].toJSON();
+    assert.deepEqual(prompt, details);
+    assert.ok(prompt.title.length <= 256);
+    assert.ok(prompt.description.length <= 4096);
+    assert.match(prompt.title, /2000-2005/);
+    assert.match(prompt.author.name, /paused/);
+    assert.match(prompt.description, /Boise/);
+    assert.match(prompt.description, /New arrivals only/);
+    assert.match(prompt.description, /parts compatibility/);
+    assert.ok(prompt.description.includes(excluded.join(', ')));
+    return prompt.description;
+  });
+  assert.notEqual(descriptions[0], descriptions[1]);
+});
+
+test('models without exclusions keep their existing labels', () => {
+  for (const [model, label] of [['EXACT: 328I', '328I only'], ['FAMILY: 3 SERIES', '3 SERIES'], ['ANY', 'BMW']]) {
+    const session = new SavedSearchSession([createSavedSearch({ make: 'BMW', model })]);
+    const embed = session.buildDeleteConfirmationPayload(0).embeds[0].toJSON();
+    assert.ok(embed.title.includes(label));
+    assert.doesNotMatch(embed.description, /Excluded models/);
+  }
+});
