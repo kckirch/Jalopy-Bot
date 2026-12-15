@@ -28,7 +28,7 @@ function getNewVehiclesChannelId() {
   return channelId;
 }
 
-async function processSavedSearch(search, summary, sessionID) {
+async function processSavedSearch(search, summary, sessionID, tracker) {
   const frequency = String(search.frequency || 'daily').trim().toLowerCase();
   if (frequency === 'paused') {
     summary.pausedSavedSearches += 1;
@@ -36,6 +36,7 @@ async function processSavedSearch(search, summary, sessionID) {
   }
 
   summary.processedSavedSearches += 1;
+  if (await tracker?.sent(search.id)) return;
   const results = await queryVehicles(
     search.yard_id,
     search.make || 'ANY',
@@ -52,13 +53,15 @@ async function processSavedSearch(search, summary, sessionID) {
       make: search.make || 'ANY', model: search.model || 'ANY',
       yearRange: search.year_range || 'ANY', status: search.status || 'ACTIVE',
     });
-    await sendUserNotification(client, search.user_id, embeds, `${kind}: ${label}`, search.id, websiteUrl);
-    summary.savedSearchNotificationsSent += 1;
+    const sent = await sendUserNotification(
+      client, search.user_id, embeds, `${kind}: ${label}`, search.id, websiteUrl, tracker
+    );
+    if (sent.messagesSent) summary.savedSearchNotificationsSent += 1;
   }
 }
 
-async function processDailySavedSearches({ sessionID = getSessionID() } = {}) {
-  const channelSummary = await notifyNewVehicles({ sessionID });
+async function processDailySavedSearches({ sessionID = getSessionID(), tracker } = {}) {
+  const channelSummary = await notifyNewVehicles({ sessionID, tracker });
   const summary = {
     ...channelSummary,
     processedSavedSearches: 0,
@@ -70,21 +73,23 @@ async function processDailySavedSearches({ sessionID = getSessionID() } = {}) {
 
   for (const search of savedSearches) {
     try {
-      await processSavedSearch(search, summary, sessionID);
+      await processSavedSearch(search, summary, sessionID, tracker);
     } catch (error) {
       summary.savedSearchFailures += 1;
       console.error('Error processing saved search:', summarizeError(error));
     }
   }
 
+  if (tracker) summary.unresolvedDeliveries = await tracker.unresolvedCount();
   return summary;
 }
 
-async function notifyNewVehicles({ sessionID = getSessionID() } = {}) {
+async function notifyNewVehicles({ sessionID = getSessionID(), tracker } = {}) {
   const channelId = getNewVehiclesChannelId();
   const newVehicles = await queryVehicles('ALL', 'ANY', 'ANY', 'ANY', 'NEW', sessionID);
   const embeds = buildDailyVehicleEmbeds(newVehicles, sessionID);
   const delivery = await sendChannelNotification(client, channelId, embeds, {
+    tracker,
     dedupeFooterPrefix: getDailyNotificationFooterPrefix(sessionID),
     websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW',
   });

@@ -3,6 +3,7 @@ const cron = require('node-cron');
 const junkyards = require('../config/junkyards');
 const { beginRefresh, checkSessionUpdates, publishRefresh } = require('./sessionCheck');
 const { processDailySavedSearches } = require('./dailyTasks');
+const { createDeliveryTracker } = require('../database/notificationDeliveries');
 const {
   claimNotificationRun,
   failNotificationRun,
@@ -127,12 +128,14 @@ async function runDailyNotificationJob(sessionID, options) {
   if (!claimed) return { status: 'already-running', summary: null };
 
   try {
-    const summary = await processDailySavedSearches({ sessionID });
-    const status = summary.savedSearchFailures > 0
-      ? 'completed_with_errors'
-      : 'completed';
-    await finishNotificationRun(sessionID, status, summary);
-    return { status, summary };
+    const tracker = createDeliveryTracker(sessionID);
+    const summary = await processDailySavedSearches({ sessionID, tracker });
+    if (summary.savedSearchFailures || summary.unresolvedDeliveries) {
+      await failNotificationRun(sessionID, summary);
+      return { status: 'failed', summary };
+    }
+    await finishNotificationRun(sessionID, 'completed', summary);
+    return { status: 'completed', summary };
   } catch (error) {
     return markJobFailedPreservingError(sessionID, error);
   }

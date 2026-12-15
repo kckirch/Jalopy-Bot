@@ -73,6 +73,19 @@ const CREATE_SAVED_SEARCHES_TABLE_SQL = `
   );
 `;
 
+const CREATE_NOTIFICATION_DELIVERIES_SQL = `
+  CREATE TABLE IF NOT EXISTS notification_deliveries (
+    session_id TEXT NOT NULL,
+    search_id INTEGER NOT NULL,
+    plan_hash TEXT NOT NULL,
+    total_parts INTEGER NOT NULL,
+    confirmed_parts INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL CHECK (state IN ('ready', 'unresolved', 'sent')),
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_id, search_id)
+  );
+`;
+
 const CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS scheduled_job_runs (
     job_name TEXT NOT NULL,
@@ -142,6 +155,7 @@ async function setupDatabase() {
     console.log('Saved searches table setup complete.');
 
     await runSQL(CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL);
+    await runSQL(CREATE_NOTIFICATION_DELIVERIES_SQL);
     console.log('Scheduled job runs table setup complete.');
 
     await ensureColumns('saved_searches', REQUIRED_SAVED_SEARCH_COLUMNS);

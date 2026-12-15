@@ -31,13 +31,18 @@ async function createScheduledFixture(t) {
   process.env.VEHICLE_DB_PATH = path.join(dir, 'inventory.db');
   process.env.NEW_VEHICLES_CHANNEL_ID = '1'.repeat(17);
   const channel = {
-    messages: { fetch: async () => fixture.posts },
+    messages: { fetch: async () => fixture.history ?? fixture.posts },
     send: async (payload) => fixture.posts.push(payload),
   };
   const client = {
     isReady: () => true,
     channels: { fetch: async () => channel },
-    users: { fetch: async (user) => ({ send: (payload) => fixture.send(user, payload) }) },
+    users: {
+      async fetch(user) {
+        await fixture.lookup?.(user);
+        return { send: (payload) => fixture.send(user, payload) };
+      },
+    },
   };
   const fixture = {
     posts: [], dms: [], rows: [1, 2, 3], calls: [],

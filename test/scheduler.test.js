@@ -286,7 +286,7 @@ test('notification failure is recorded and retried on the next recovery', async 
   assert.equal(calls, 2);
 });
 
-test('saved-search delivery failures are recorded as a completed warning state', async () => {
+test('saved-search delivery failures remain eligible for recovery', async () => {
   const mocks = buildBaseMocks({
     processDailySavedSearches: async () => ({ savedSearchFailures: 2 }),
   });
@@ -294,12 +294,12 @@ test('saved-search delivery failures are recorded as a completed warning state',
   await withSchedulerMocks(mocks, async ({ runDailyNotificationJob }) => {
     assert.equal(
       (await runDailyNotificationJob('20260101')).status,
-      'completed_with_errors'
+      'failed'
     );
   });
   assert.equal(
     mocks.runs.get('20260101').status,
-    'completed_with_errors'
+    'failed'
   );
 });
 

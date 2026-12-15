@@ -24,49 +24,53 @@ async function sendEmbedChunk(target, embeds, headline, controls) {
   }
 }
 
-async function sendEmbedChunks(target, embeds, headline, controls) {
-  let currentPayloadSize = 0;
+function messageChunks(embeds) {
+  const chunks = [];
+  let size = 0;
   let chunk = [];
-  let messagesSent = 0;
-
   for (const embed of embeds) {
-    const embedSize = JSON.stringify(embed).length;
-    const chunkIsFull =
-      chunk.length >= MAX_EMBEDS_PER_MESSAGE ||
-      currentPayloadSize + embedSize > MAX_EMBED_PAYLOAD_SIZE;
-
-    if (chunk.length > 0 && chunkIsFull) {
-      await sendEmbedChunk(target, chunk, messagesSent === 0 && headline);
-      messagesSent += 1;
+    const next = JSON.stringify(embed).length;
+    if (chunk.length && (chunk.length === MAX_EMBEDS_PER_MESSAGE || size + next > MAX_EMBED_PAYLOAD_SIZE)) {
+      chunks.push(chunk);
       chunk = [];
-      currentPayloadSize = 0;
+      size = 0;
     }
-
     chunk.push(embed);
-    currentPayloadSize += embedSize;
+    size += next;
   }
+  if (chunk.length) chunks.push(chunk);
+  return chunks;
+}
 
-  if (chunk.length > 0) {
-    await sendEmbedChunk(target, chunk, messagesSent === 0 && headline, controls);
+async function sendEmbedChunks(target, embeds, { headline, controls, tracker, searchId, sentFooters }) {
+  const chunks = messageChunks(embeds);
+  let embedsSent = 0;
+  let messagesSent = 0;
+  async function send(part) {
+    const pending = chunks[part].filter((embed) => !sentFooters?.has(getEmbedFooterText(embed)));
+    if (!pending.length) return;
+    const last = part === chunks.length - 1 && pending.includes(embeds.at(-1));
+    await sendEmbedChunk(target, pending, part === 0 && headline, last && controls);
+    embedsSent += pending.length;
     messagesSent += 1;
   }
-
-  return messagesSent;
+  if (tracker) await tracker.deliver(searchId, chunks, send);
+  else for (let part = 0; part < chunks.length; part += 1) await send(part);
+  return { embedsSent, messagesSent, skippedEmbeds: embeds.length - embedsSent };
 }
 
 function websiteButton(url) {
   return { type: 2, style: 5, label: 'View on website', url };
 }
 
-async function sendUserNotification(client, userId, embeds, headline, searchId, websiteUrl) {
+async function sendUserNotification(client, userId, embeds, headline, searchId, websiteUrl, tracker) {
   isClientReady(client);
 
   try {
     const user = await client.users.fetch(userId);
     const controls = manageAlertsRow(searchId);
     if (websiteUrl) controls.components.push(websiteButton(websiteUrl));
-    const messagesSent = await sendEmbedChunks(user, embeds, headline, controls);
-    return { embedsSent: embeds.length, messagesSent, skippedEmbeds: 0 };
+    return await sendEmbedChunks(user, embeds, { headline, controls, tracker, searchId });
   } catch (error) {
     console.error(
       'Failed to deliver user notification:',
@@ -105,49 +109,36 @@ function listMessages(messages) {
   return [];
 }
 
-async function removePreviouslySentEmbeds(channel, embeds, footerPrefix) {
-  if (!footerPrefix) return { embeds, skippedEmbeds: 0 };
+async function getSentFooters(channel, footerPrefix) {
+  if (!footerPrefix) return null;
   if (!channel.messages || typeof channel.messages.fetch !== 'function') {
     throw new Error('Notification channel cannot verify prior daily messages.');
   }
 
   const recentMessages = await channel.messages.fetch({ limit: 100 });
-  const sentFooters = new Set(
+  return new Set(
     listMessages(recentMessages)
       .flatMap((message) => message.embeds || [])
       .map(getEmbedFooterText)
       .filter((footer) => footer.startsWith(footerPrefix))
   );
-  const pendingEmbeds = embeds.filter(
-    (embed) => !sentFooters.has(getEmbedFooterText(embed))
-  );
-  return {
-    embeds: pendingEmbeds,
-    skippedEmbeds: embeds.length - pendingEmbeds.length,
-  };
 }
 
 async function sendChannelNotification(client, channelId, embeds, options = {}) {
   isClientReady(client);
+  if (await options.tracker?.sent(0)) {
+    return { embedsSent: 0, messagesSent: 0, skippedEmbeds: embeds.length };
+  }
   const channel = await resolveNotificationChannel(client, channelId);
   if (typeof channel.send !== 'function') {
     throw new Error('Notification channel cannot receive messages.');
   }
 
-  const pending = await removePreviouslySentEmbeds(
-    channel,
-    embeds,
-    options.dedupeFooterPrefix
-  );
-  const controls = options.websiteUrl && pending.embeds.includes(embeds.at(-1))
+  const sentFooters = await getSentFooters(channel, options.dedupeFooterPrefix);
+  const controls = options.websiteUrl
     ? { type: 1, components: [websiteButton(options.websiteUrl)] } : undefined;
-  const messagesSent = await sendEmbedChunks(channel, pending.embeds, undefined, controls);
-
-  return {
-    embedsSent: pending.embeds.length,
-    messagesSent,
-    skippedEmbeds: pending.skippedEmbeds,
-  };
+  // Saved searches use positive SQLite IDs. Zero identifies the daily channel digest.
+  return sendEmbedChunks(channel, embeds, { controls, sentFooters, tracker: options.tracker, searchId: 0 });
 }
 
 module.exports = {

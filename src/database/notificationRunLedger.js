@@ -93,13 +93,13 @@ async function finishNotificationRun(sessionID, status, summary) {
   }
 }
 
-async function failNotificationRun(sessionID) {
+async function failNotificationRun(sessionID, summary = null) {
   validateSessionId(sessionID);
   await run(
     `UPDATE scheduled_job_runs
-     SET status = 'failed', completed_at = CURRENT_TIMESTAMP, summary = NULL
+     SET status = 'failed', completed_at = CURRENT_TIMESTAMP, summary = ?
      WHERE job_name = ? AND session_id = ? AND status = 'running';`,
-    [JOB_NAME, sessionID]
+    [summary ? JSON.stringify(summary) : null, JOB_NAME, sessionID]
   );
 }
 
