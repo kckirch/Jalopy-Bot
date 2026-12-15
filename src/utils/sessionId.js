@@ -1,6 +1,7 @@
-function getSessionID() {
-  const today = new Date();
-  return today.toISOString().substring(0, 10).replace(/-/g, '');
+const { getSchedulerContext } = require('../notifications/schedulerTime');
+
+function getSessionID(now = new Date(), timezone) {
+  return getSchedulerContext(now, timezone).sessionID;
 }
 
 module.exports = {

@@ -89,6 +89,7 @@ test('scheduled_job_runs stores one durable result per job and inventory session
     'started_at',
     'completed_at',
     'summary',
+    'attempt_id',
   ]);
   assert.deepEqual(
     columns.filter((column) => column.pk > 0).map((column) => column.name),

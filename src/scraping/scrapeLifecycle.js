@@ -74,6 +74,7 @@ async function reconcileScrapeRun(
 
     await reconcileInactiveVehicles(options.sessionID, {
       yardIds: state.scrapedYardIds,
+      ...(options.refreshID && { refreshID: options.refreshID }),
     });
   } catch (error) {
     console.error(

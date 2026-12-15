@@ -200,7 +200,9 @@ async function scrapeWithHttp(options, dependencies = {}) {
     dependencies.insertOrUpdateVehicle || insertOrUpdateVehicle;
   const reconcileInactiveVehicles =
     dependencies.markInactiveVehicles || markInactiveVehicles;
-  const run = createScrapeRun(upsertVehicle);
+  const run = createScrapeRun(options.refreshID
+    ? (...args) => upsertVehicle(...args, options.refreshID)
+    : upsertVehicle);
   const runState = { hadSoftFailure: false };
 
   try {

@@ -1,7 +1,9 @@
+const { randomUUID } = require('node:crypto');
 const cron = require('node-cron');
 const junkyards = require('../config/junkyards');
-const { checkSessionUpdates } = require('./sessionCheck');
+const { beginRefresh, checkSessionUpdates, publishRefresh } = require('./sessionCheck');
 const { processDailySavedSearches } = require('./dailyTasks');
+const { createDeliveryTracker } = require('../database/notificationDeliveries');
 const {
   claimNotificationRun,
   failNotificationRun,
@@ -13,18 +15,14 @@ const { formatScrapeLogValue } = require('../scraping/scrapeLogging');
 const { withScrapeLock } = require('../scraping/scrapeLock');
 const { scrapeWithHttp } = require('../scraping/httpInventoryScrape');
 const { summarizeError } = require('../utils/errorSummary');
-const { getSchedulerContext } = require('./schedulerTime');
+const {
+  DEFAULT_SCHEDULER_TIMEZONE, getSchedulerContext, resolveSchedulerTimezone,
+} = require('./schedulerTime');
 
-const DEFAULT_SCHEDULER_TIMEZONE = 'Etc/GMT+7';
 const SCRAPE_DUE_MINUTE = 5 * 60;
 const NOTIFICATION_DUE_MINUTE = 5 * 60 + 45;
 
 let scheduledTasksStarted = false;
-
-function resolveSchedulerTimezone(env = process.env) {
-  const configured = String(env.SCHEDULER_TIMEZONE || '').trim();
-  return configured || DEFAULT_SCHEDULER_TIMEZONE;
-}
 
 function wait(delayMs) {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -52,6 +50,8 @@ async function retryOperation(operation, retries, delayMs) {
 
 async function scrapeAllJunkyards(sessionID) {
   return withScrapeLock(`scheduled:${sessionID}`, async () => {
+    if (!(await beginRefresh(sessionID))) return;
+    const refreshID = randomUUID();
     const failures = [];
     for (const [junkyardKey, junkyardConfig] of Object.entries(junkyards)) {
       const options = {
@@ -60,6 +60,7 @@ async function scrapeAllJunkyards(sessionID) {
         model: 'ANY',
         sessionID,
         shouldMarkInactive: true,
+        refreshID,
       };
       try {
         console.log(
@@ -83,6 +84,7 @@ async function scrapeAllJunkyards(sessionID) {
         `Scrape failed for ${failures.length} configured junkyard(s).`
       );
     }
+    await publishRefresh(sessionID, refreshID);
   });
 }
 
@@ -94,20 +96,18 @@ async function ensureCurrentInventorySession(
     return { sessionID, scraped: false };
   }
 
-  await retryOperation(
-    () => scrapeAllJunkyards(sessionID),
-    retries,
-    retryDelayMs
-  );
-  if (!(await checkSessionUpdates({ sessionID }))) {
-    throw new Error('Inventory session remains incomplete after scraping.');
-  }
+  await retryOperation(async () => {
+    await scrapeAllJunkyards(sessionID);
+    if (!(await checkSessionUpdates({ sessionID }))) {
+      throw new Error('Inventory session remains incomplete after scraping.');
+    }
+  }, retries, retryDelayMs);
   return { sessionID, scraped: true };
 }
 
-async function markJobFailedPreservingError(sessionID, originalError) {
+async function markJobFailedPreservingError(sessionID, attemptID, originalError) {
   try {
-    await failNotificationRun(sessionID);
+    await failNotificationRun(sessionID, attemptID);
   } catch (ledgerError) {
     console.error(
       'Failed to record scheduled notification failure:',
@@ -117,24 +117,27 @@ async function markJobFailedPreservingError(sessionID, originalError) {
   throw originalError;
 }
 
-async function runDailyNotificationJob(sessionID) {
+async function runDailyNotificationJob(sessionID, options) {
+  await ensureCurrentInventorySession(sessionID, options);
   const existing = await getNotificationRun(sessionID);
   if (isTerminalNotificationStatus(existing?.status)) {
     return { status: 'already-completed', summary: existing.summary };
   }
 
-  const claimed = await claimNotificationRun(sessionID);
-  if (!claimed) return { status: 'already-running', summary: null };
+  const attemptID = await claimNotificationRun(sessionID);
+  if (!attemptID) return { status: 'already-running', summary: null };
 
   try {
-    const summary = await processDailySavedSearches({ sessionID });
-    const status = summary.savedSearchFailures > 0
-      ? 'completed_with_errors'
-      : 'completed';
-    await finishNotificationRun(sessionID, status, summary);
-    return { status, summary };
+    const tracker = createDeliveryTracker(sessionID, attemptID);
+    const summary = await processDailySavedSearches({ sessionID, tracker });
+    const failed = summary.savedSearchFailures || summary.unresolvedDeliveries;
+    const recorded = failed
+      ? await failNotificationRun(sessionID, attemptID, summary)
+      : await finishNotificationRun(sessionID, attemptID, 'completed', summary);
+    if (!recorded) return { status: 'superseded', summary: null };
+    return { status: failed ? 'failed' : 'completed', summary };
   } catch (error) {
-    return markJobFailedPreservingError(sessionID, error);
+    return markJobFailedPreservingError(sessionID, attemptID, error);
   }
 }
 
@@ -149,14 +152,11 @@ async function recoverDueScheduledJobs({
     return { status: 'not-due', sessionID: context.sessionID };
   }
 
-  await ensureCurrentInventorySession(context.sessionID, {
-    retries,
-    retryDelayMs,
-  });
   if (context.minuteOfDay < NOTIFICATION_DUE_MINUTE) {
+    await ensureCurrentInventorySession(context.sessionID, { retries, retryDelayMs });
     return { status: 'inventory-ready', sessionID: context.sessionID };
   }
-  return runDailyNotificationJob(context.sessionID);
+  return runDailyNotificationJob(context.sessionID, { retries, retryDelayMs });
 }
 
 async function runMissedMorningJobs({
@@ -164,8 +164,7 @@ async function runMissedMorningJobs({
   retries = 3,
   retryDelayMs = 5000,
 } = {}) {
-  await ensureCurrentInventorySession(sessionID, { retries, retryDelayMs });
-  return runDailyNotificationJob(sessionID);
+  return runDailyNotificationJob(sessionID, { retries, retryDelayMs });
 }
 
 async function runCronOperation(label, operation) {

@@ -1,3 +1,4 @@
+const { promisify } = require('node:util');
 const { db } = require('../database/database');
 const { YARDS } = require('../config/yards');
 const { getSessionID } = require('../utils/sessionId');
@@ -21,9 +22,10 @@ function checkSessionUpdates({
   const placeholders = yardIds.map(() => '?').join(', ');
   const sql = `
     SELECT COUNT(DISTINCT yard_id) AS coveredYardCount
-    FROM vehicles
+    FROM inventory_refreshes
     WHERE session_id = ?
       AND yard_id IN (${placeholders})
+    HAVING COUNT(DISTINCT refresh_id) = 1
   `;
 
   return new Promise((resolve, reject) => {
@@ -38,6 +40,24 @@ function checkSessionUpdates({
   });
 }
 
+async function beginRefresh(sessionID) {
+  // Another worker may have published the day before we acquired the scrape lock.
+  if (await checkSessionUpdates({ sessionID })) return false;
+  await promisify(db.run).call(db,
+    'DELETE FROM inventory_refreshes WHERE session_id = ?', [sessionID]);
+  return true;
+}
+
+// Only the scheduler publishes a batch, after all sources have reconciled.
+function publishRefresh(sessionID, refreshID) {
+  return promisify(db.run).call(db, `
+    INSERT INTO inventory_refreshes (session_id, yard_id, refresh_id)
+    SELECT DISTINCT session_id, yard_id, refresh_id FROM vehicles
+    WHERE session_id = ? AND refresh_id = ?`, [sessionID, refreshID]);
+}
+
 module.exports = {
+  beginRefresh,
   checkSessionUpdates,
+  publishRefresh,
 };

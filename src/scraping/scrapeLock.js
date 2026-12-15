@@ -1,3 +1,7 @@
+const { promisify } = require('node:util');
+const sqlite3 = require('sqlite3');
+const { VEHICLE_DB_PATH } = require('../database/dbPath');
+
 let activeScrapePromise = null;
 let activeScrapeLabel = null;
 
@@ -7,6 +11,29 @@ function createScrapeInProgressError(label) {
   error.code = 'SCRAPE_IN_PROGRESS';
   error.activeScrapeLabel = label || null;
   return error;
+}
+
+// Hold a SQLite write reservation on a separate file so normal inventory reads
+// and writes can continue. Closing the connection or exiting releases the lock.
+async function runWithSharedLock(operation) {
+  const lock = await new Promise((resolve, reject) => {
+    const connection = new sqlite3.Database(`${VEHICLE_DB_PATH}.scrape.sqlite`, (error) => {
+      if (error) reject(error);
+      else resolve(connection);
+    });
+  });
+  try {
+    lock.configure('busyTimeout', 0);
+    try {
+      await promisify(lock.run).call(lock, 'BEGIN IMMEDIATE');
+    } catch (error) {
+      if (error.code === 'SQLITE_BUSY') throw createScrapeInProgressError();
+      throw error;
+    }
+    return await operation();
+  } finally {
+    await promisify(lock.close).call(lock);
+  }
 }
 
 async function withScrapeLock(label, operation) {
@@ -19,7 +46,7 @@ async function withScrapeLock(label, operation) {
   }
 
   activeScrapeLabel = String(label || 'unknown');
-  const lockedPromise = Promise.resolve().then(operation);
+  const lockedPromise = runWithSharedLock(operation);
   activeScrapePromise = lockedPromise;
 
   try {
