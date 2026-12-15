@@ -70,6 +70,31 @@ test('setupDatabase creates vehicles table with expected core columns', async ()
   assert.ok(columnNames.includes('session_id'));
 });
 
+test('the lookup index covers new databases and populated upgrades without enforcing uniqueness', async () => {
+  const checkIndex = async () => {
+    const indexes = await all(db, "PRAGMA index_list('vehicles')");
+    const matches = indexes.filter((index) => index.name === 'idx_vehicles_lookup');
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].unique, 0);
+    const columns = await all(db, "PRAGMA index_info('idx_vehicles_lookup')");
+    assert.deepEqual(columns.map((column) => column.name),
+      ['yard_id', 'vehicle_make', 'vehicle_model', 'vehicle_year', 'row_number']);
+  };
+
+  await checkIndex();
+  await all(db, 'DROP INDEX idx_vehicles_lookup');
+  await all(db, `INSERT INTO vehicles
+    (yard_id, vehicle_make, vehicle_model, vehicle_year, row_number, vehicle_status, session_id)
+    VALUES (1020, 'BMW', '328I', 2005, 7, 'ACTIVE', '20260101'),
+           (1020, 'BMW', '328I', 2005, 7, 'INACTIVE', '20251201')`);
+  const rows = () => all(db, 'SELECT * FROM vehicles ORDER BY id');
+  const before = await rows();
+  await setupDatabase();
+  await setupDatabase();
+  await checkIndex();
+  assert.deepEqual(await rows(), before);
+});
+
 test('saved_searches table includes username and yard_name columns', async () => {
   const columns = await all(db, "PRAGMA table_info('saved_searches');");
   const columnNames = columns.map((column) => column.name);

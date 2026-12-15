@@ -1,5 +1,5 @@
 const { reverseMakeAliases } = require('../config/vehicleMakes');
-const { normalizeModelForLooseComparison: normalize } = require('./vehicleSearchNormalization');
+const { normalizeModelForLooseComparison: normalize, getModelFamilyMakes, getModelVariations } = require('./vehicleSearchNormalization');
 
 // Mirrors the website's model-family rules. These are opt-in browsing groups,
 // not spelling aliases or a claim that their parts interchange.
@@ -138,12 +138,28 @@ function getSearchGroup(make, model) {
   return parsed.excluded.length ? { ...group, excluded: new Set(parsed.excluded) } : group;
 }
 
-function describeSearchGroup(make, model) {
+function describeSearchGroup(make, model, { full = false } = {}) {
   const group = getSearchGroup(make, model);
-  if (!group) return '';
-  return group.years
-    ? `Approximate generation: ${group.label}. Model/year shortcut only; chassis is not verified and transition years can overlap.`
-    : `Family: ${group.label}. Includes related models, not just spelling variants; parts compatibility is not implied.`;
+  if (group?.years) {
+    return 'Approximate generation based on model and year. The chassis is not verified and transition years can overlap.';
+  }
+  if (!group) {
+    if (!model || model === 'ANY') return '';
+    // The query expands plain shortcuts using the make-specific variation list.
+    const expands = !make || make === 'ANY'
+      ? getModelFamilyMakes(model).length > 0
+      : getModelVariations(model, make).length > 1;
+    return expands ? 'This model shortcut also includes related models. Check parts compatibility separately.' : '';
+  }
+  const note = 'Includes related models. Check parts compatibility separately.';
+  if (!group.excluded) return note;
+  const excluded = [...group.excluded];
+  // Keep the result header inside Discord's message limit. Saved details can show the complete list.
+  const all = excluded.join(', ');
+  const names = !full && all.length > 1200
+    ? excluded.slice(0, 3).join(', ') + ' and ' + (excluded.length - 3) + ' more'
+    : all;
+  return note + '\n\n**Excluded models**\n' + names;
 }
 
 module.exports = { getSearchGroups, getSearchGroup, isSearchGroupFilter, describeSearchGroup, canonicalModelFilter, modelFilterMaxLength, splitSearchGroup };

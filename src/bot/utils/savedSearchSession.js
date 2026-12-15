@@ -4,7 +4,7 @@ const { alertLabel } = require('../../utils/alertLabel');
 const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { YARDS } = require('../../config/yards');
 const { convertYardIdToLocation } = require('./locationUtils');
-const { describeSearchGroup, splitSearchGroup } = require('../../database/vehicleSearchGroups');
+const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
 const { buildMatchPages } = require('../../notifications/vehicleNotificationFormatter');
 
 const ALL_YARD_IDS_CANONICAL = Object.freeze(
@@ -125,15 +125,12 @@ function buildSavedSearchEmbed(search, currentIndex, totalCount) {
   const location = search.yard_id ? inferSearchLocation(search.yard_id) : '';
   const yard = location === 'all' ? 'All yards' : location === 'treasurevalleyyards'
     ? 'Treasure Valley Yards' : YARDS.find(y => y.slug === location)?.displayName || search.yard_name || 'Unknown yard';
-  const groupNote = describeSearchGroup(search.make, search.model);
-  const excluded = splitSearchGroup(search.model)?.excluded;
-  // The saved filter is capped at 2,000 characters. The description has room for every variant.
-  const exceptions = excluded?.length ? `**Excluded models**\n${excluded.join(', ')}` : '';
+  const groupNote = describeSearchGroup(search.make, search.model, { full: true });
   const embed = new EmbedBuilder()
     .setColor(paused ? 0x64748b : 0x1abc9c)
     .setAuthor({ name: paused ? 'Saved alert · DMs paused' : 'Saved alert · Daily DM' })
     .setTitle(alertLabel(search.make, search.model, search.year_range).slice(0, 256))
-    .setDescription([yard, describeAlertDelivery(search.status), exceptions, groupNote].filter(Boolean).join('\n\n'));
+    .setDescription([yard, describeAlertDelivery(search.status), groupNote].filter(Boolean).join('\n\n'));
   if (totalCount > 1) embed.setFooter({ text: `Alert ${currentIndex + 1} of ${totalCount}` });
   return embed;
 }
