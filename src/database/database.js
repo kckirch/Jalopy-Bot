@@ -38,7 +38,18 @@ const CREATE_VEHICLES_TABLE_SQL = `
     date_added TEXT,
     last_updated TEXT,
     notes TEXT,
-    session_id TEXT
+    session_id TEXT,
+    discovery_session_id TEXT,
+    refresh_id TEXT
+  );
+`;
+
+const CREATE_INVENTORY_REFRESHES_SQL = `
+  CREATE TABLE IF NOT EXISTS inventory_refreshes (
+    session_id TEXT NOT NULL,
+    yard_id INTEGER NOT NULL,
+    refresh_id TEXT NOT NULL,
+    PRIMARY KEY (session_id, yard_id)
   );
 `;
 
@@ -63,6 +74,19 @@ const CREATE_SAVED_SEARCHES_TABLE_SQL = `
   );
 `;
 
+const CREATE_NOTIFICATION_DELIVERIES_SQL = `
+  CREATE TABLE IF NOT EXISTS notification_deliveries (
+    session_id TEXT NOT NULL,
+    search_id INTEGER NOT NULL,
+    plan_hash TEXT NOT NULL,
+    total_parts INTEGER NOT NULL,
+    confirmed_parts INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL CHECK (state IN ('ready', 'unresolved', 'sent')),
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_id, search_id)
+  );
+`;
+
 const CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS scheduled_job_runs (
     job_name TEXT NOT NULL,
@@ -73,6 +97,7 @@ const CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL = `
     started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME,
     summary TEXT,
+    attempt_id TEXT,
     PRIMARY KEY (job_name, session_id)
   );
 `;
@@ -95,9 +120,9 @@ function runSQL(sql, params = []) {
   });
 }
 
-function getSavedSearchColumns() {
+function getTableColumns(table) {
   return new Promise((resolve, reject) => {
-    db.all("PRAGMA table_info('saved_searches');", (error, rows) => {
+    db.all(`PRAGMA table_info('${table}');`, (error, rows) => {
       if (error) {
         reject(error);
         return;
@@ -108,15 +133,15 @@ function getSavedSearchColumns() {
   });
 }
 
-async function ensureSavedSearchColumns() {
-  const columns = await getSavedSearchColumns();
+async function ensureColumns(table, required) {
+  const columns = await getTableColumns(table);
   const existingColumns = new Set(columns.map((column) => column.name));
 
-  for (const column of REQUIRED_SAVED_SEARCH_COLUMNS) {
+  for (const column of required) {
     if (!existingColumns.has(column.name)) {
-      console.log(`Adding missing saved_searches column: ${column.name}`);
+      console.log(`Adding missing ${table} column: ${column.name}`);
       await runSQL(
-        `ALTER TABLE saved_searches ADD COLUMN ${column.name} ${column.definition};`
+        `ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.definition};`
       );
     }
   }
@@ -132,9 +157,16 @@ async function setupDatabase() {
     console.log('Saved searches table setup complete.');
 
     await runSQL(CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL);
+    await ensureColumns('scheduled_job_runs', [{ name: 'attempt_id', definition: 'TEXT' }]);
+    await runSQL(CREATE_NOTIFICATION_DELIVERIES_SQL);
     console.log('Scheduled job runs table setup complete.');
 
-    await ensureSavedSearchColumns();
+    await ensureColumns('saved_searches', REQUIRED_SAVED_SEARCH_COLUMNS);
+    await ensureColumns('vehicles', [
+      { name: 'refresh_id', definition: 'TEXT' },
+      { name: 'discovery_session_id', definition: 'TEXT' },
+    ]);
+    await runSQL(CREATE_INVENTORY_REFRESHES_SQL);
   } catch (error) {
     console.error('Database setup failed:', summarizeError(error));
     throw error;

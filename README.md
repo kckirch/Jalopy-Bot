@@ -68,7 +68,18 @@ for public API consumers.
 
     Keep the production database outside the Git checkout and set `VEHICLE_DB_PATH` to its absolute path. See [`.env.example`](.env.example) for every supported option.
 
-    `SCHEDULER_TIMEZONE` defaults to `Etc/GMT+7` (fixed MST). Daily jobs run at `05:00` (scrape) and `05:45` (saved-search notifications) in that timezone. Startup and hourly `:30` recovery checks catch up missed work. New arrivals remain `NEW` on retries of their discovery session and become `ACTIVE` when observed in a different session; UTC timestamp rollover does not make an overnight catch-up arrival new again. A durable `scheduled_job_runs` ledger prevents a completed session from being delivered twice, while deterministic Discord embed footers make a partially delivered daily channel post safe to retry. Successful zero-result days publish a heartbeat to the configured channel.
+    `SCHEDULER_TIMEZONE` defaults to `Etc/GMT+7` (fixed MST). Scrapes run at
+    `05:00` and notifications at `05:45`. Startup and hourly checks at `:30`
+    recover missed work. Manual scrapes use the same local calendar, even after
+    midnight UTC. Only scheduled scrapes can mark a refresh complete.
+
+    Notifications wait for one attempt to reconcile every configured yard.
+    The digest and new-arrival alerts include only vehicles seen in that
+    refresh. New arrivals stay `NEW` during same-day retries, even if a failed
+    attempt missed them. They become `ACTIVE` when seen on another local day.
+    A successful refresh with no arrivals still posts a heartbeat. See
+    [Delivery recovery](#delivery-recovery) for retries, upgrades and uncertain
+    outcomes.
 
 4. Register slash commands (run on deploys or when command definitions change):
     ```bash
@@ -148,7 +159,9 @@ checks current DM permissions, not future delivery or scheduler health.
 Search controls expire after two minutes and can only be used by the person
 who ran the command. Each search message has its own independent session.
 Expiration does not pause or delete an alert; rerun `/search` or `/savedsearch`
-to reopen controls.
+to reopen controls. Saved alert details and removal prompts list every excluded
+model. If the alert changed since you opened it, review its current settings
+before pausing, resuming or confirming removal again.
 Edit dialogs wait up to 90 seconds for a submission. If the search expires first,
 submitting within that window shows a private expiry notice and changes nothing.
 
@@ -210,6 +223,8 @@ The database contains the following tables:
   - `last_updated`: Date when the vehicle data was last updated.
   - `notes`: Additional notes about the vehicle.
   - `session_id`: Scrape session that most recently observed the vehicle.
+  - `refresh_id`: Scheduled attempt that last observed the vehicle.
+  - `discovery_session_id`: Local day of discovery, preserved across status changes.
 
 - **saved_searches**:
   - `id`: Unique identifier for the saved search.
@@ -229,9 +244,46 @@ The database contains the following tables:
   - `priority`: Optional search priority.
   - `notes`: Additional notes about the search.
 
+- **inventory_refreshes** records the scheduled attempt that reconciled each yard for a local day.
+- **scheduled_job_runs** tracks the current claim and final summary for each job and day.
+- **notification_deliveries** stores a content hash, part counts and delivery state for each day and saved search. Search ID zero identifies the daily channel digest. No message bodies or recipients are stored in this table.
+
 The runtime database is private and must live outside the Git checkout. Public
 API downloads are generated from a separate snapshot containing only the
 `vehicles` table.
+
+### Delivery recovery
+
+At startup the bot adds the `inventory_refreshes` and `notification_deliveries`
+tables and nullable `vehicles.refresh_id`, `vehicles.discovery_session_id`
+and `scheduled_job_runs.attempt_id` columns. Existing job results are preserved.
+The first recovery after upgrade checks inventory with a fresh scrape.
+
+Run all workers against the same inventory database path. Manual and scheduled
+scrapes reserve a separate SQLite file beside the database, with the suffix
+`.scrape.sqlite`. The directory must be writable. The reservation leaves the
+inventory database available for other work and releases when the process
+exits. Leave this file in place. A waiting worker rechecks the published day
+before starting a new scheduled scrape.
+
+After 30 minutes another worker can reclaim a running job. Only the current
+claim can reserve a message part or finish the job. Recovery skips completed
+deliveries and resumes a rejected multipart message at the first unconfirmed
+part. The channel digest also checks recent Discord footers.
+
+**If a send has an uncertain outcome**, the receipt stays `unresolved`.
+Automatic recovery will not resend it. Stop the workers and compare the
+destination’s message history with the next part after `confirmed_parts`.
+
+- If the part arrived, increment `confirmed_parts` by one. Set `state` to
+  `sent` when the count reaches `total_parts`, otherwise set it to `ready`.
+- If delivery definitely failed, keep the count and set `state` to `ready`.
+- If the outcome remains uncertain, leave the receipt unchanged. A changed
+  multipart result also requires review before proceeding.
+
+Apply any correction in a transaction scoped to the verified session and
+search. Restart the worker for normal same-day recovery. Keep recipient
+details out of issue reports.
 
 ## Development
 

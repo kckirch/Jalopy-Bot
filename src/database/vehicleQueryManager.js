@@ -23,9 +23,17 @@ function queryAll(sql, params, failureMessage) {
   });
 }
 
-async function queryVehicles(yardId, make, model, yearInput, status) {
+async function queryVehicles(yardId, make, model, yearInput, status, sessionID) {
   const query = buildVehicleQuery(yardId, make, model, yearInput, status);
   if (!query) return [];
+  if (sessionID) {
+    query.sql += ` AND session_id = ? AND EXISTS (
+      SELECT 1 FROM inventory_refreshes r
+      WHERE r.session_id = vehicles.session_id AND r.yard_id = vehicles.yard_id
+        AND r.refresh_id = vehicles.refresh_id
+    )`;
+    query.params.push(sessionID);
+  }
   const rows = await queryAll(query.sql, query.params, 'Failed to query vehicles:');
   return finishVehicleQuery(rows, query);
 }

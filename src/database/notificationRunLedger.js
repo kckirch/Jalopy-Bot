@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { db } = require('./database');
 const { summarizeError } = require('../utils/errorSummary');
 
@@ -26,7 +27,7 @@ function run(sql, params) {
 function get(sessionID) {
   return new Promise((resolve, reject) => {
     db.get(
-      `SELECT session_id, status, started_at, completed_at, summary
+      `SELECT session_id, status, started_at, completed_at, summary, attempt_id
        FROM scheduled_job_runs
        WHERE job_name = ? AND session_id = ?;`,
       [JOB_NAME, sessionID],
@@ -59,10 +60,12 @@ async function getNotificationRun(sessionID) {
 
 async function claimNotificationRun(sessionID) {
   validateSessionId(sessionID);
+  const attemptID = randomUUID();
   const result = await run(
-    `INSERT INTO scheduled_job_runs (job_name, session_id, status)
-     VALUES (?, ?, 'running')
+    `INSERT INTO scheduled_job_runs (job_name, session_id, status, attempt_id)
+     VALUES (?, ?, 'running', ?)
      ON CONFLICT(job_name, session_id) DO UPDATE SET
+       attempt_id = excluded.attempt_id,
        status = 'running',
        started_at = CURRENT_TIMESTAMP,
        completed_at = NULL,
@@ -72,12 +75,12 @@ async function claimNotificationRun(sessionID) {
           scheduled_job_runs.status = 'running'
           AND scheduled_job_runs.started_at <= datetime('now', '-30 minutes')
         );`,
-    [JOB_NAME, sessionID]
+    [JOB_NAME, sessionID, attemptID]
   );
-  return result.changes === 1;
+  return result.changes === 1 ? attemptID : false;
 }
 
-async function finishNotificationRun(sessionID, status, summary) {
+async function finishNotificationRun(sessionID, attemptID, status, summary) {
   validateSessionId(sessionID);
   if (!TERMINAL_STATUSES.has(status)) {
     throw new TypeError('Notification terminal status is invalid.');
@@ -85,25 +88,25 @@ async function finishNotificationRun(sessionID, status, summary) {
   const result = await run(
     `UPDATE scheduled_job_runs
      SET status = ?, completed_at = CURRENT_TIMESTAMP, summary = ?
-     WHERE job_name = ? AND session_id = ? AND status = 'running';`,
-    [status, JSON.stringify(summary || {}), JOB_NAME, sessionID]
+     WHERE job_name = ? AND session_id = ? AND attempt_id = ? AND status = 'running';`,
+    [status, JSON.stringify(summary || {}), JOB_NAME, sessionID, attemptID]
   );
-  if (result.changes !== 1) {
-    throw new Error('Notification run could not be completed from its current state.');
-  }
+  return result.changes === 1;
 }
 
-async function failNotificationRun(sessionID) {
+async function failNotificationRun(sessionID, attemptID, summary = null) {
   validateSessionId(sessionID);
-  await run(
+  const result = await run(
     `UPDATE scheduled_job_runs
-     SET status = 'failed', completed_at = CURRENT_TIMESTAMP, summary = NULL
-     WHERE job_name = ? AND session_id = ? AND status = 'running';`,
-    [JOB_NAME, sessionID]
+     SET status = 'failed', completed_at = CURRENT_TIMESTAMP, summary = ?
+     WHERE job_name = ? AND session_id = ? AND attempt_id = ? AND status = 'running';`,
+    [summary ? JSON.stringify(summary) : null, JOB_NAME, sessionID, attemptID]
   );
+  return result.changes === 1;
 }
 
 module.exports = {
+  JOB_NAME,
   claimNotificationRun,
   failNotificationRun,
   finishNotificationRun,

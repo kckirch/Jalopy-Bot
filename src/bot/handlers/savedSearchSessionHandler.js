@@ -1,3 +1,4 @@
+const { revision } = require('../../database/savedSearchRevision');
 const { summarizeError } = require('../../utils/errorSummary');
 const { managerTarget, manageAlertsRow } = require('../utils/manageAlertsButton');
 const {
@@ -30,9 +31,31 @@ async function runSavedSearch(interaction, session, index, dependencies) {
   await interaction.editReply(session.buildResultsViewPayload());
 }
 
+async function refreshChangedSearch(interaction, collector, session, index, dependencies) {
+  const id = session.getSearch(index).id;
+  const rows = await dependencies.getSavedSearches(interaction.user.id);
+  const current = rows.find(row => row.id === id);
+  if (current) {
+    session.refresh(index, current);
+    await interaction.editReply({
+      ...session.buildSavedViewPayload(),
+      content: 'This alert changed. Review its current settings and choose an action again.',
+    });
+    return;
+  }
+  session.remove(index);
+  const empty = session.isEmpty();
+  await interaction.editReply({
+    ...(empty ? { embeds: [], components: [] } : session.buildSavedViewPayload()),
+    content: 'This alert is no longer in your saved alerts.',
+  });
+  if (empty) collector.stop('all_deleted');
+}
+
 async function deleteSearch(interaction, collector, session, index, dependencies) {
   const currentSearch = session.getSearch(index);
-  await dependencies.deleteSavedSearch(currentSearch.id);
+  const deleted = await dependencies.deleteSavedSearch(interaction.user.id, currentSearch);
+  if (!deleted) return refreshChangedSearch(interaction, collector, session, index, dependencies);
   session.remove(index);
 
   if (session.isEmpty()) {
@@ -48,11 +71,12 @@ async function deleteSearch(interaction, collector, session, index, dependencies
   await interaction.editReply({ ...session.buildActiveViewPayload(), content: 'Alert removed.' });
 }
 
-async function toggleSearchFrequency(interaction, session, index, dependencies) {
+async function toggleSearchFrequency(interaction, collector, session, index, dependencies) {
   const currentSearch = session.getSearch(index);
   const nextFrequency = session.getNextFrequency(index);
-  await dependencies.setSavedSearchFrequency(currentSearch.id, nextFrequency);
-  session.updateFrequency(index, nextFrequency, new Date().toISOString());
+  const changed = await dependencies.setSavedSearchFrequency(interaction.user.id, currentSearch, nextFrequency);
+  if (!changed) return refreshChangedSearch(interaction, collector, session, index, dependencies);
+  session.updateFrequency(index, changed.frequency, changed.update_date);
   await interaction.editReply({
     ...session.buildActiveViewPayload(),
     content: nextFrequency === 'paused' ? 'Alerts paused. Your saved filters are unchanged.' : 'Daily alerts resumed.',
@@ -109,7 +133,7 @@ async function handleSessionAction(
       );
       return;
     case 'pause':
-      await toggleSearchFrequency(interaction, session, index, dependencies);
+      await toggleSearchFrequency(interaction, collector, session, index, dependencies);
       return;
     case 'test-dm':
       try {
@@ -124,6 +148,12 @@ async function handleSessionAction(
     default:
       await interaction.followUp({ content: 'Unknown action.', ephemeral: true });
   }
+}
+
+function isCurrentAction(session, index, action, rawIndex, searchId, version) {
+  const current = session.getSearch(index);
+  if (!current || (rawIndex !== undefined && String(current.id) !== searchId)) return false;
+  return !['pause', 'confirm-delete'].includes(action) || version === revision(current);
 }
 
 async function startSavedSearchSession(interaction, savedSearches, dependencies) {
@@ -168,9 +198,9 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
     busy = true;
     try {
       await componentInteraction.deferUpdate();
-      const [action, rawIndex, searchId] = String(componentInteraction.customId || '').split(':');
+      const [action, rawIndex, searchId, version] = String(componentInteraction.customId || '').split(':');
       const index = session.resolveIndex(rawIndex);
-      if (session.isEmpty() || (rawIndex !== undefined && String(session.getSearch(index).id) !== searchId)) {
+      if (!isCurrentAction(session, index, action, rawIndex, searchId, version)) {
         await componentInteraction.followUp({ content: 'This alert view has changed. Reopen `/savedsearch` before making changes.', ephemeral: true });
         return;
       }

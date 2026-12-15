@@ -9,7 +9,7 @@ const YARD_NAMES = Object.freeze(
 );
 
 const FIND_VEHICLE_SQL = `
-  SELECT id, vehicle_status, session_id
+  SELECT id, vehicle_status, session_id, discovery_session_id
   FROM vehicles
   WHERE yard_id = ?
     AND vehicle_make = ?
@@ -23,7 +23,8 @@ const UPDATE_VEHICLE_SQL = `
   SET vehicle_status = ?,
       last_seen = datetime('now'),
       last_updated = datetime('now'),
-      session_id = ?
+      session_id = ?,
+      refresh_id = COALESCE(?, refresh_id)
   WHERE id = ?;
 `;
 
@@ -41,9 +42,11 @@ const INSERT_VEHICLE_SQL = `
     notes,
     date_added,
     last_updated,
-    session_id
+    session_id,
+    discovery_session_id,
+    refresh_id
   )
-  VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 'NEW', ?, datetime('now'), datetime('now'), ?)
+  VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 'NEW', ?, datetime('now'), datetime('now'), ?, ?, ?)
 `;
 
 function resolveScrapeLogMode() {
@@ -79,15 +82,17 @@ function normalizeYardIds(yardIds) {
   )];
 }
 
-function getReconciliationCoverage(sessionID, scopedYardIds) {
+function getReconciliationCoverage(sessionID, scopedYardIds, refreshID) {
+  const column = refreshID ? 'refresh_id' : 'session_id';
+  const key = refreshID || sessionID;
   const placeholders = scopedYardIds.map(() => '?').join(', ');
   const sql = `
     SELECT
       yard_id,
-      SUM(CASE WHEN session_id = ? THEN 1 ELSE 0 END) AS current_count,
+      SUM(CASE WHEN ${column} = ? THEN 1 ELSE 0 END) AS current_count,
       SUM(
         CASE
-          WHEN vehicle_status != 'INACTIVE' OR session_id = ? THEN 1
+          WHEN vehicle_status != 'INACTIVE' OR ${column} = ? THEN 1
           ELSE 0
         END
       ) AS comparable_count
@@ -99,7 +104,7 @@ function getReconciliationCoverage(sessionID, scopedYardIds) {
   return new Promise((resolve, reject) => {
     db.all(
       sql,
-      [sessionID, sessionID, ...scopedYardIds],
+      [key, key, ...scopedYardIds],
       (error, rows) => {
         if (error) {
           console.error(
@@ -115,8 +120,8 @@ function getReconciliationCoverage(sessionID, scopedYardIds) {
   });
 }
 
-async function validateReconciliationCoverage(sessionID, scopedYardIds) {
-  const rows = await getReconciliationCoverage(sessionID, scopedYardIds);
+async function validateReconciliationCoverage(sessionID, scopedYardIds, refreshID) {
+  const rows = await getReconciliationCoverage(sessionID, scopedYardIds, refreshID);
   const coverageByYard = new Map(rows.map((row) => [row.yard_id, row]));
   const hasUnsafeYard = scopedYardIds.some((yardId) => {
     const coverage = coverageByYard.get(yardId);
@@ -142,18 +147,21 @@ async function markInactiveVehicles(sessionID, options = {}) {
     return;
   }
 
-  await validateReconciliationCoverage(sessionID, scopedYardIds);
+  const { refreshID } = options;
+  await validateReconciliationCoverage(sessionID, scopedYardIds, refreshID);
 
   const placeholders = scopedYardIds.map(() => '?').join(', ');
   const sql = `
     UPDATE vehicles
-    SET vehicle_status = 'INACTIVE'
-    WHERE session_id != ?
+    SET discovery_session_id = CASE
+          WHEN vehicle_status = 'NEW' THEN session_id ELSE discovery_session_id END,
+        vehicle_status = 'INACTIVE'
+    WHERE ${refreshID ? 'refresh_id' : 'session_id'} IS NOT ?
       AND yard_id IN (${placeholders});
   `;
 
   return new Promise((resolve, reject) => {
-    db.run(sql, [sessionID, ...scopedYardIds], function onMarkInactive(error) {
+    db.run(sql, [refreshID || sessionID, ...scopedYardIds], function onMarkInactive(error) {
       if (error) {
         console.error(
           'Error marking vehicles as INACTIVE:',
@@ -191,15 +199,15 @@ function findExistingVehicle({ yardId, make, model, year, rowNumber }) {
   });
 }
 
-function updateExistingVehicle(row, sessionID) {
-  // Catch-up runs can discover vehicles after the UTC date has rolled over.
-  const finalStatus = row.vehicle_status === 'NEW' && row.session_id === sessionID
-    ? 'NEW'
-    : 'ACTIVE';
+function updateExistingVehicle(row, sessionID, refreshID) {
+  // Legacy NEW rows only have session_id. Reconciliation preserves it before
+  // marking a missing row inactive, so a same-day return is still an arrival.
+  const discovered = row.discovery_session_id ?? (row.vehicle_status === 'NEW' ? row.session_id : null);
+  const finalStatus = discovered === sessionID ? 'NEW' : 'ACTIVE';
   return new Promise((resolve, reject) => {
     db.run(
       UPDATE_VEHICLE_SQL,
-      [finalStatus, sessionID, row.id],
+      [finalStatus, sessionID, refreshID, row.id],
       (error) => {
         if (error) {
           console.error(
@@ -224,7 +232,7 @@ function insertNewVehicle(vehicle, yardName) {
   return new Promise((resolve, reject) => {
     db.run(
       INSERT_VEHICLE_SQL,
-      [yardId, yardName, make, model, year, rowNumber, notes, sessionID],
+      [yardId, yardName, make, model, year, rowNumber, notes, sessionID, sessionID, vehicle.refreshID],
       function onInsertVehicle(error) {
         if (error) {
           console.error(
@@ -251,9 +259,10 @@ async function insertOrUpdateVehicle(
   year,
   rowNumber,
   notes,
-  sessionID
+  sessionID,
+  refreshID = null
 ) {
-  const vehicle = { yardId, make, model, year, rowNumber, notes, sessionID };
+  const vehicle = { yardId, make, model, year, rowNumber, notes, sessionID, refreshID };
   logFullScrapeDetails(
     `Processing vehicle: Yard ID = ${yardId}, Make = ${make}, Model = ${model}, Year = ${year}, Row = ${rowNumber}, Session ID = ${sessionID}`
   );
@@ -268,7 +277,7 @@ async function insertOrUpdateVehicle(
 
   const existingVehicle = await findExistingVehicle(vehicle);
   return existingVehicle
-    ? updateExistingVehicle(existingVehicle, sessionID)
+    ? updateExistingVehicle(existingVehicle, sessionID, refreshID)
     : insertNewVehicle(vehicle, yardName);
 }
 

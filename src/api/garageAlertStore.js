@@ -1,5 +1,5 @@
 const { modelFilterMaxLength } = require('../database/vehicleSearchGroups');
-const { createHash } = require('node:crypto');
+const { revision } = require('../database/savedSearchRevision');
 const { YARDS } = require('../config/yards');
 const { convertYardIdToLocation } = require('../bot/utils/locationUtils');
 const { normalizeSearchCriteria, validateSearchCriteria } = require('../bot/utils/searchCriteria');
@@ -9,13 +9,6 @@ const { buildVehicleQuery, finishVehicleQuery } = require('../database/vehicleSe
 
 const statuses = ['create', 'edit', 'pause', 'resume', 'delete', 'preview'];
 const yards = Object.fromEntries(YARDS.map((yard) => [yard.id, yard.displayName]));
-
-function revision(row) {
-  return createHash('sha256').update(JSON.stringify([
-    row.id, row.yard_id, row.make, row.model, row.year_range,
-    row.status, row.frequency, row.update_date,
-  ])).digest('base64url');
-}
 
 function display(row) {
   return {

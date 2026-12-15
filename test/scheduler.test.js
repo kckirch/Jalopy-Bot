@@ -38,7 +38,11 @@ async function withSchedulerMocks(mocks, runTest) {
   replaceModule(dailyTasksPath, {
     processDailySavedSearches: mocks.processDailySavedSearches,
   });
-  replaceModule(sessionCheckPath, { checkSessionUpdates: mocks.checkSessionUpdates });
+  replaceModule(sessionCheckPath, {
+    checkSessionUpdates: mocks.checkSessionUpdates,
+    beginRefresh: async () => true,
+    publishRefresh: async () => {},
+  });
   replaceModule(ledgerPath, {
     claimNotificationRun: mocks.claimNotificationRun,
     failNotificationRun: mocks.failNotificationRun,
@@ -76,13 +80,17 @@ function buildBaseMocks(overrides = {}) {
         return false;
       }
       runs.set(sessionID, { status: 'running', summary: null });
+      return 'test-claim';
+    },
+    finishNotificationRun: async (sessionID, attempt, status, summary) => {
+      assert.equal(attempt, 'test-claim');
+      runs.set(sessionID, { status, summary });
       return true;
     },
-    finishNotificationRun: async (sessionID, status, summary) => {
-      runs.set(sessionID, { status, summary });
-    },
-    failNotificationRun: async (sessionID) => {
+    failNotificationRun: async (sessionID, attempt) => {
+      assert.equal(attempt, 'test-claim');
       runs.set(sessionID, { status: 'failed', summary: null });
+      return true;
     },
     isTerminalNotificationStatus: (status) =>
       status === 'completed' || status === 'completed_with_errors',
@@ -282,7 +290,7 @@ test('notification failure is recorded and retried on the next recovery', async 
   assert.equal(calls, 2);
 });
 
-test('saved-search delivery failures are recorded as a completed warning state', async () => {
+test('saved-search delivery failures remain eligible for recovery', async () => {
   const mocks = buildBaseMocks({
     processDailySavedSearches: async () => ({ savedSearchFailures: 2 }),
   });
@@ -290,12 +298,12 @@ test('saved-search delivery failures are recorded as a completed warning state',
   await withSchedulerMocks(mocks, async ({ runDailyNotificationJob }) => {
     assert.equal(
       (await runDailyNotificationJob('20260101')).status,
-      'completed_with_errors'
+      'failed'
     );
   });
   assert.equal(
     mocks.runs.get('20260101').status,
-    'completed_with_errors'
+    'failed'
   );
 });
 
@@ -318,4 +326,24 @@ test('startup and hourly recovery execute missed notifications without duplicati
     await schedules.find((item) => item.expression === '30 * * * *').callback();
   });
   assert.equal(notificationCalls, 1);
+});
+
+test('lost claims cannot report success or take over failure handling', async () => {
+  for (const failed of [false, true]) {
+    let writes = 0;
+    const stale = async (_session, attempt) => {
+      assert.equal(attempt, 'test-claim');
+      writes += 1;
+      return false;
+    };
+    const mocks = buildBaseMocks({
+      processDailySavedSearches: async () => ({ savedSearchFailures: Number(failed) }),
+      finishNotificationRun: stale,
+      failNotificationRun: stale,
+    });
+    await withSchedulerMocks(mocks, async ({ runDailyNotificationJob }) => {
+      assert.deepEqual(await runDailyNotificationJob('20260810'), { status: 'superseded', summary: null });
+    });
+    assert.equal(writes, 1);
+  }
 });

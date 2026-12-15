@@ -1,4 +1,5 @@
 const { db } = require('./database');
+const { revisionCondition, revisionValues } = require('./savedSearchRevision');
 const { summarizeError } = require('../utils/errorSummary');
 const { canonicalizeYardIdForSavedSearch, matchesSavedSearchCriteria } = require('./savedSearchCriteria');
 
@@ -40,40 +41,28 @@ async function findExistingSearch(userId, yardId, make, model, yearRange, status
   }));
 }
 
-function setSavedSearchFrequency(searchId, frequency) {
-  const sql = `
-    UPDATE saved_searches
-    SET frequency = ?, update_date = CURRENT_TIMESTAMP
-    WHERE id = ?;
-  `;
-
+function writeDisplayedSearch(userId, displayed, statement, params, errorMessage) {
+  const sql = `${statement} WHERE user_id = ? AND ${revisionCondition} RETURNING *`;
   return new Promise((resolve, reject) => {
-    db.run(sql, [frequency, searchId], (err) => {
-      if (err) {
-        console.error('Error updating saved search frequency:', summarizeError(err));
-        reject(err);
+    db.get(sql, [...params, userId, ...revisionValues(displayed)], (error, row) => {
+      if (error) {
+        console.error(errorMessage, summarizeError(error));
+        reject(error);
         return;
       }
-
-      resolve();
+      resolve(row);
     });
   });
 }
 
-function deleteSavedSearch(searchId) {
-  const sql = 'DELETE FROM saved_searches WHERE id = ?';
+function setSavedSearchFrequency(userId, displayed, frequency) {
+  return writeDisplayedSearch(userId, displayed,
+    'UPDATE saved_searches SET frequency = ?, update_date = CURRENT_TIMESTAMP',
+    [frequency], 'Error updating saved search frequency:');
+}
 
-  return new Promise((resolve, reject) => {
-    db.run(sql, [searchId], (err) => {
-      if (err) {
-        console.error('Error deleting saved search:', summarizeError(err));
-        reject(err);
-        return;
-      }
-
-      resolve();
-    });
-  });
+function deleteSavedSearch(userId, displayed) {
+  return writeDisplayedSearch(userId, displayed, 'DELETE FROM saved_searches', [], 'Error deleting saved search:');
 }
 
 function getSavedSearches(userId, yardId = null) {

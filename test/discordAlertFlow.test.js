@@ -222,12 +222,12 @@ test('manager pause, resume, cancel, and confirmed removal change only the selec
   const cancel = component(getButtonByLabel(request.updates[0], 'Keep Alert').data.custom_id);
   await manager.__collector.emitCollect(cancel);
   assert.equal((await searches.getSavedSearches('flow-user')).length, 2);
-  const confirm = component(`confirm-delete:0:${id}`);
+  const confirm = component(getButtonByLabel(request.updates[0], 'Remove Alert').data.custom_id);
   await manager.__collector.emitCollect(confirm);
   assert.match(confirm.replies[0].content, /cancelled/);
   assert.equal((await searches.getSavedSearches('flow-user')).length, 2);
   await manager.__collector.emitCollect(component(`delete:0:${id}`));
-  await manager.__collector.emitCollect(component(`confirm-delete:0:${id}`));
+  await manager.__collector.emitCollect(component(confirm.customId));
   assert.deepEqual(await searches.getSavedSearches('flow-user'), [originalOther]);
   const staleDelete = component(`confirm-delete:0:${id}`);
   await manager.__collector.emitCollect(staleDelete);
@@ -241,7 +241,7 @@ test('slow pause acknowledges first and repeated clicks cannot mutate a second a
   const manager = makeManager('flow-user');
   let release;
   const pending = new Promise((resolve) => { release = resolve; });
-  const action = component(`pause:0:${id}`);
+  let action;
   let writes = 0;
   const command = createSavedSearchCommand({
     getSavedSearches: searches.getSavedSearches,
@@ -253,6 +253,7 @@ test('slow pause acknowledges first and repeated clicks cannot mutate a second a
     },
   });
   await command(manager);
+  action = component(getButtonByLabel(manager.editReplyCalls[0], 'Pause Alerts').data.custom_id);
   const first = manager.__collector.emitCollect(action);
   await setImmediate();
   const repeated = component(`pause:0:${id}`);
@@ -304,10 +305,10 @@ test('a slow search update cannot resurrect expired controls and repeated clicks
 });
 
 test('failed UI update after a persisted pause advises reopening instead of claiming nothing changed', async () => {
-  const id = await seedAlert();
+  await seedAlert();
   const manager = makeManager('flow-user');
   await handleSavedSearchCommand(manager);
-  const action = component(`pause:0:${id}`, { async update() { throw new Error('fixture Discord failure'); } });
+  const action = component(getButtonByLabel(manager.editReplyCalls[0], 'Pause Alerts').data.custom_id, { async update() { throw new Error('fixture Discord failure'); } });
   await captureConsole(() => manager.__collector.emitCollect(action));
   assert.equal((await searches.getSavedSearches('flow-user'))[0].frequency, 'paused');
   assert.match(action.replies[0].content, /Unable to confirm.*Reopen/);
@@ -334,13 +335,13 @@ test('Test DMs reports successful and blocked delivery without changing saved al
 });
 
 test('failed Discord error notices stay contained and redact private details', async () => {
-  const id = await seedAlert();
+  await seedAlert();
   const manager = makeManager('flow-user');
   const search = makeSearch({ make: 'TOYOTA', model: '4RUNNER' }, 'flow-user');
   await handleSavedSearchCommand(manager);
   await handleSearchCommand(search);
   const privateDetails = 'fixture private account id';
-  for (const [collector, customId] of [[manager.__collector, `pause:0:${id}`], [search.message.collector, 'search:relocate']]) {
+  for (const [collector, customId] of [[manager.__collector, getButtonByLabel(manager.editReplyCalls[0], 'Pause Alerts').data.custom_id], [search.message.collector, 'search:relocate']]) {
     const action = component(customId, {
       values: ['caldwell'],
       async update() { throw new Error(privateDetails); },
@@ -350,4 +351,86 @@ test('failed Discord error notices stay contained and redact private details', a
     assert.match(output, /Unable to report.*URIError/);
     assert(!output.includes(privateDetails));
   }
+});
+
+async function click(manager, payload, label) {
+  const id = getButtonByLabel(payload, label).data.custom_id;
+  const action = component(id);
+  await manager.__collector.emitCollect(action);
+  return action.updates[0] ?? action.replies[0];
+}
+
+test('an edited alert survives an old delete prompt, then a fresh confirmation works', async () => {
+  const id = await searches.addSavedSearch('flow-user', 'Fixture', '1020', 'Boise', 'BMW', '328I', 'ANY', 'ACTIVE', '');
+  const manager = makeManager('flow-user');
+  await handleSavedSearchCommand(manager);
+  const prompt = await click(manager, manager.editReplyCalls[0], 'Delete');
+  assert.match(prompt.embeds[0].data.title, /328I/);
+  // Keep the timestamp unchanged to cover two writes within a single second.
+  await run("UPDATE saved_searches SET model = 'X5' WHERE id = ?", [id]);
+  const refreshed = await click(manager, prompt, 'Remove Alert');
+  assert.equal((await searches.getSavedSearches('flow-user'))[0]?.model, 'X5');
+  assert.match(refreshed.content, /changed/);
+  assert.match(refreshed.embeds[0].data.title, /X5/);
+  const fresh = await click(manager, refreshed, 'Delete');
+  const replay = await click(manager, prompt, 'Remove Alert');
+  assert.match(replay.content, /changed|expired/);
+  assert.equal((await searches.getSavedSearches('flow-user')).length, 1);
+  const removed = await click(manager, fresh, 'Remove Alert');
+  assert.match(removed.content, /Alert removed/);
+  assert.equal((await searches.getSavedSearches('flow-user')).length, 0);
+});
+
+test('stale pause and resume refresh the saved row without reversing newer decisions', async () => {
+  const id = await seedAlert();
+  const manager = makeManager('flow-user');
+  await handleSavedSearchCommand(manager);
+  const initial = manager.editReplyCalls[0];
+  await run("UPDATE saved_searches SET frequency = 'paused' WHERE id = ?", [id]);
+  const paused = await click(manager, initial, 'Pause Alerts');
+  assert.match(paused.content, /changed/);
+  assert.ok(getButtonByLabel(paused, 'Resume Alerts'));
+  await run("UPDATE saved_searches SET year_range = '2012' WHERE id = ?", [id]);
+  const edited = await click(manager, paused, 'Resume Alerts');
+  assert.match(edited.content, /changed/);
+  assert.match(edited.embeds[0].data.title, /2012/);
+  assert.equal((await searches.getSavedSearches('flow-user'))[0].frequency, 'paused');
+  const resumed = await click(manager, edited, 'Resume Alerts');
+  assert.ok(getButtonByLabel(resumed, 'Pause Alerts'));
+  const replay = await click(manager, edited, 'Resume Alerts');
+  assert.match(replay.content, /changed/);
+  assert.equal((await searches.getSavedSearches('flow-user'))[0].frequency, 'daily');
+});
+
+test('a missing alert never produces a success message or changes another row', async () => {
+  const id = await seedAlert();
+  const manager = makeManager('flow-user');
+  await handleSavedSearchCommand(manager);
+  const prompt = await click(manager, manager.editReplyCalls[0], 'Delete');
+  await run('DELETE FROM saved_searches WHERE id = ?', [id]);
+  const other = await seedAlert({ model: 'CAMRY' });
+  const result = await click(manager, prompt, 'Remove Alert');
+  assert.match(result.content, /no longer/);
+  assert.doesNotMatch(result.content, /Alert removed/);
+  assert.deepEqual((await searches.getSavedSearches('flow-user')).map(row => row.id), [other]);
+});
+
+test('the excluded variant identifies the alert through Keep and Remove', async () => {
+  const add = (model) => searches.addSavedSearch('flow-user', 'Fixture', '1020', 'Boise', 'BMW',
+    'FAMILY: 3 SERIES ; EXCEPT: ' + model, '2000-2012', 'ACTIVE', '');
+  const keep = await add('330CI');
+  await add('328I');
+  const manager = makeManager('flow-user');
+  await handleSavedSearchCommand(manager);
+  const first = await click(manager, manager.editReplyCalls[0], 'Delete');
+  assert.match(first.embeds[0].data.description, /330CI/);
+  const details = await click(manager, first, 'Keep Alert');
+  assert.match(details.embeds[0].data.description, /330CI/);
+  const next = await click(manager, details, 'Next alert');
+  const second = await click(manager, next, 'Delete');
+  assert.match(second.embeds[0].data.description, /328I/);
+  assert.doesNotMatch(second.embeds[0].data.description, /330CI/);
+  const remaining = await click(manager, second, 'Remove Alert');
+  assert.match(remaining.embeds[0].data.description, /330CI/);
+  assert.deepEqual((await searches.getSavedSearches('flow-user')).map((row) => row.id), [keep]);
 });
