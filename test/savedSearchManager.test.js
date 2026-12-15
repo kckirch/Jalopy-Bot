@@ -346,3 +346,15 @@ test('saved-search reads reject and redact database query failures', async () =>
     db.all = originalAll;
   }
 });
+
+test('a legacy spaced range resolves to the original alert for its owner only', async () => {
+  const years = '2008 - 2012, 2015';
+  const id = await savedSearchManager.addSavedSearch('reader', 'Fixture', '1020', 'Boise', 'BMW',
+    '328I', years, 'ACTIVE', '');
+  const find = (user, status) => savedSearchManager.findExistingSearch(
+    user, '1020', 'BMW', '328I', '2008-2012,2015', status);
+  assert.equal((await find('reader', 'ACTIVE')).id, id);
+  assert.equal(await find('other', 'ACTIVE'), undefined);
+  assert.equal(await find('reader', 'NEW'), undefined);
+  assert.equal((await savedSearchManager.getSavedSearches('reader'))[0].year_range, years);
+});

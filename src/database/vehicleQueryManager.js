@@ -35,7 +35,7 @@ async function queryVehicles(yardId, make, model, yearInput, status, sessionID) 
     query.params.push(sessionID);
   }
   const rows = await queryAll(query.sql, query.params, 'Failed to query vehicles:');
-  return finishVehicleQuery(rows, query.group);
+  return finishVehicleQuery(rows, query);
 }
 
 function getModelSuggestionsForNoResults(

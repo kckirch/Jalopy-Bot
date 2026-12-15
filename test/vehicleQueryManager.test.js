@@ -209,3 +209,63 @@ test('vehicle query failures reject without logging SQL error details', async ()
     queryDb.all = originalAll;
   }
 });
+
+test('exact and broad model keys agree after saving and preserve the SQL scope', async (t) => {
+  await require(databaseModulePath).setupDatabase();
+  const searches = require('../src/database/savedSearchManager');
+  await run(queryDb, 'SAVEPOINT punctuation');
+  t.after(async () => {
+    await run(queryDb, 'ROLLBACK TO punctuation');
+    await run(queryDb, 'RELEASE punctuation');
+  });
+  const values = [
+    ['CIVIC (HYBRID)'], ['civic-hybrid'], ['Civic / Hybrid'], ['CIVIC—HYBRID'],
+    ['CIVIC'], ['CIVIC (HYBRID) LX'], ['CIVIC HYBRID', 1021],
+    ['CIVIC HYBRID', 1020, 'TOYOTA'], ['CIVIC HYBRID', 1020, 'HONDA', 2009],
+    ['CIVIC HYBRID', 1020, 'HONDA', 2011, 'INACTIVE'],
+  ];
+  const ids = [];
+  for (const [model, yard = 1020, make = 'HONDA', year = 2011, status = 'ACTIVE'] of values) {
+    const row = await run(queryDb, `INSERT INTO vehicles
+      (yard_id, vehicle_make, vehicle_model, vehicle_year, vehicle_status) VALUES (?,?,?,?,?)`,
+    [yard, make, model, year, status]);
+    ids.push(row.lastID);
+  }
+  const model = 'EXACT: CIVIC (HYBRID)';
+  const query = (value) => queryVehicles(1020, 'HONDA', value, '2010-2012', 'ACTIVE');
+  const initial = await query(model);
+  assert.deepEqual(initial.map((row) => row.id), ids.slice(0, 4));
+  assert.equal(initial[0].vehicle_model, 'CIVIC (HYBRID)');
+  assert.deepEqual((await query('CIVIC HYBRID')).map((row) => row.id), [...ids.slice(0, 4), ids[5]]);
+  await searches.addSavedSearch('reader', 'Fixture', '1020', 'Boise', 'HONDA', model,
+    '2010-2012', 'ACTIVE', '');
+  const [saved] = await searches.getSavedSearches('reader');
+  const reopened = await queryVehicles(saved.yard_id, saved.make, saved.model, saved.year_range, saved.status);
+  assert.deepEqual(reopened.map((row) => row.id), ids.slice(0, 4));
+});
+
+test('Cherokee, Grand Cherokee and explicit family exclusions use the same stored keys', async (t) => {
+  await run(queryDb, 'SAVEPOINT variants');
+  t.after(async () => {
+    await run(queryDb, 'ROLLBACK TO variants');
+    await run(queryDb, 'RELEASE variants');
+  });
+  await run(queryDb, `INSERT INTO vehicles (yard_id, vehicle_make, vehicle_model, vehicle_year, vehicle_status)
+    VALUES (1020,'JEEP','Grand-Cherokee',2004,'ACTIVE'),
+           (1020,'JEEP','GRAND (CHEROKEE)',2004,'ACTIVE'),
+           (1020,'BMW','328 (i)',2011,'ACTIVE'),
+           (1020,'BMW','330-CI',2011,'ACTIVE'),
+           (1020,'CHEV TRUCK','Silverado',2011,'ACTIVE'),
+           (1020,'GMC','Sierra',2011,'ACTIVE'),
+           (1020,'FORD','Silverado',2011,'ACTIVE')`);
+  const names = async (make, model) => (await queryVehicles(1020, make, model, 'ANY', 'ACTIVE'))
+    .map((row) => row.vehicle_model).sort();
+  assert.deepEqual(await names('JEEP', 'Che-ro-kee'), ['CHEROKEE']);
+  assert.deepEqual(await names('JEEP', 'GRAND CHEROKEE'),
+    ['GRAND (CHEROKEE)', 'GRAND CHEROKEE', 'Grand-Cherokee']);
+  assert.deepEqual(await names('BMW', 'FAMILY: 3 SERIES ; EXCEPT: 328I'), ['330-CI']);
+  assert.deepEqual(await names('ANY', '3 SERIES'), ['328 (i)', '330-CI']);
+  assert.deepEqual(await names('ANY', '1500'), ['Sierra', 'Silverado']);
+  assert.deepEqual(await names('CHEVROLET', '1500'), ['Silverado']);
+  assert.deepEqual(await names('GMC', '1500'), ['Sierra']);
+});
