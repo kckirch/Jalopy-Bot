@@ -39,6 +39,7 @@ const CREATE_VEHICLES_TABLE_SQL = `
     last_updated TEXT,
     notes TEXT,
     session_id TEXT,
+    discovery_session_id TEXT,
     refresh_id TEXT
   );
 `;
@@ -161,7 +162,10 @@ async function setupDatabase() {
     console.log('Scheduled job runs table setup complete.');
 
     await ensureColumns('saved_searches', REQUIRED_SAVED_SEARCH_COLUMNS);
-    await ensureColumns('vehicles', [{ name: 'refresh_id', definition: 'TEXT' }]);
+    await ensureColumns('vehicles', [
+      { name: 'refresh_id', definition: 'TEXT' },
+      { name: 'discovery_session_id', definition: 'TEXT' },
+    ]);
     await runSQL(CREATE_INVENTORY_REFRESHES_SQL);
   } catch (error) {
     console.error('Database setup failed:', summarizeError(error));

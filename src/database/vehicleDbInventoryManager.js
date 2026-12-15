@@ -9,7 +9,7 @@ const YARD_NAMES = Object.freeze(
 );
 
 const FIND_VEHICLE_SQL = `
-  SELECT id, vehicle_status, session_id
+  SELECT id, vehicle_status, session_id, discovery_session_id
   FROM vehicles
   WHERE yard_id = ?
     AND vehicle_make = ?
@@ -43,9 +43,10 @@ const INSERT_VEHICLE_SQL = `
     date_added,
     last_updated,
     session_id,
+    discovery_session_id,
     refresh_id
   )
-  VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 'NEW', ?, datetime('now'), datetime('now'), ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 'NEW', ?, datetime('now'), datetime('now'), ?, ?, ?)
 `;
 
 function resolveScrapeLogMode() {
@@ -152,7 +153,9 @@ async function markInactiveVehicles(sessionID, options = {}) {
   const placeholders = scopedYardIds.map(() => '?').join(', ');
   const sql = `
     UPDATE vehicles
-    SET vehicle_status = 'INACTIVE'
+    SET discovery_session_id = CASE
+          WHEN vehicle_status = 'NEW' THEN session_id ELSE discovery_session_id END,
+        vehicle_status = 'INACTIVE'
     WHERE ${refreshID ? 'refresh_id' : 'session_id'} IS NOT ?
       AND yard_id IN (${placeholders});
   `;
@@ -197,10 +200,10 @@ function findExistingVehicle({ yardId, make, model, year, rowNumber }) {
 }
 
 function updateExistingVehicle(row, sessionID, refreshID) {
-  // Catch-up runs can discover vehicles after the UTC date has rolled over.
-  const finalStatus = row.vehicle_status === 'NEW' && row.session_id === sessionID
-    ? 'NEW'
-    : 'ACTIVE';
+  // Legacy NEW rows only have session_id. Reconciliation preserves it before
+  // marking a missing row inactive, so a same-day return is still an arrival.
+  const discovered = row.discovery_session_id ?? (row.vehicle_status === 'NEW' ? row.session_id : null);
+  const finalStatus = discovered === sessionID ? 'NEW' : 'ACTIVE';
   return new Promise((resolve, reject) => {
     db.run(
       UPDATE_VEHICLE_SQL,
@@ -229,7 +232,7 @@ function insertNewVehicle(vehicle, yardName) {
   return new Promise((resolve, reject) => {
     db.run(
       INSERT_VEHICLE_SQL,
-      [yardId, yardName, make, model, year, rowNumber, notes, sessionID, vehicle.refreshID],
+      [yardId, yardName, make, model, year, rowNumber, notes, sessionID, sessionID, vehicle.refreshID],
       function onInsertVehicle(error) {
         if (error) {
           console.error(

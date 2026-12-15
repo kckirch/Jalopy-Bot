@@ -40,7 +40,7 @@ async function withSchedulerMocks(mocks, runTest) {
   });
   replaceModule(sessionCheckPath, {
     checkSessionUpdates: mocks.checkSessionUpdates,
-    beginRefresh: async () => {},
+    beginRefresh: async () => true,
     publishRefresh: async () => {},
   });
   replaceModule(ledgerPath, {

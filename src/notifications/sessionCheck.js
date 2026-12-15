@@ -40,9 +40,12 @@ function checkSessionUpdates({
   });
 }
 
-function beginRefresh(sessionID) {
-  return promisify(db.run).call(db,
+async function beginRefresh(sessionID) {
+  // Another worker may have published the day before we acquired the scrape lock.
+  if (await checkSessionUpdates({ sessionID })) return false;
+  await promisify(db.run).call(db,
     'DELETE FROM inventory_refreshes WHERE session_id = ?', [sessionID]);
+  return true;
 }
 
 // Only the scheduler publishes a batch, after all sources have reconciled.

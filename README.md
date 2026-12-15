@@ -75,10 +75,11 @@ for public API consumers.
 
     Notifications wait for one attempt to reconcile every configured yard.
     The digest and new-arrival alerts include only vehicles seen in that
-    refresh. New arrivals stay `NEW` during same-day retries and become `ACTIVE`
-    when seen on another local day. A successful refresh with no arrivals
-    still posts a heartbeat. See [Delivery recovery](#delivery-recovery) for
-    retries, upgrades and uncertain outcomes.
+    refresh. New arrivals stay `NEW` during same-day retries, even if a failed
+    attempt missed them. They become `ACTIVE` when seen on another local day.
+    A successful refresh with no arrivals still posts a heartbeat. See
+    [Delivery recovery](#delivery-recovery) for retries, upgrades and uncertain
+    outcomes.
 
 4. Register slash commands (run on deploys or when command definitions change):
     ```bash
@@ -221,6 +222,7 @@ The database contains the following tables:
   - `notes`: Additional notes about the vehicle.
   - `session_id`: Scrape session that most recently observed the vehicle.
   - `refresh_id`: Scheduled attempt that last observed the vehicle.
+  - `discovery_session_id`: Local day of discovery, preserved across status changes.
 
 - **saved_searches**:
   - `id`: Unique identifier for the saved search.
@@ -251,9 +253,16 @@ API downloads are generated from a separate snapshot containing only the
 ### Delivery recovery
 
 At startup the bot adds the `inventory_refreshes` and `notification_deliveries`
-tables and nullable `vehicles.refresh_id` and `scheduled_job_runs.attempt_id`
-columns. Existing job results are preserved. The first recovery after upgrade
-checks inventory with a fresh scrape.
+tables and nullable `vehicles.refresh_id`, `vehicles.discovery_session_id`
+and `scheduled_job_runs.attempt_id` columns. Existing job results are preserved.
+The first recovery after upgrade checks inventory with a fresh scrape.
+
+Run all workers against the same inventory database path. Manual and scheduled
+scrapes reserve a separate SQLite file beside the database, with the suffix
+`.scrape.sqlite`. The directory must be writable. The reservation leaves the
+inventory database available for other work and releases when the process
+exits. Leave this file in place. A waiting worker rechecks the published day
+before starting a new scheduled scrape.
 
 After 30 minutes another worker can reclaim a running job. Only the current
 claim can reserve a message part or finish the job. Recovery skips completed

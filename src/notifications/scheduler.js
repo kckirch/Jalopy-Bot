@@ -50,7 +50,7 @@ async function retryOperation(operation, retries, delayMs) {
 
 async function scrapeAllJunkyards(sessionID) {
   return withScrapeLock(`scheduled:${sessionID}`, async () => {
-    await beginRefresh(sessionID);
+    if (!(await beginRefresh(sessionID))) return;
     const refreshID = randomUUID();
     const failures = [];
     for (const [junkyardKey, junkyardConfig] of Object.entries(junkyards)) {

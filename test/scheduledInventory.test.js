@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { promisify } = require('node:util');
+const execFile = promisify(require('node:child_process').execFile);
 const { YARDS } = require('../src/config/yards');
 const { createScheduledFixture } = require('../test-support/scheduledFixture');
 
@@ -112,4 +114,102 @@ test('manual observations preserve evening arrivals and cannot replace the next 
   assert.equal(fixture.calls.length, 2);
   assert.equal(fixture.posts.length, 1);
   assert.deepEqual((await fixture.query(...arrivals)).map((r) => r.row_number), YARDS.map(() => 2));
+});
+
+test('an arrival missing from a failed retry is still new when the final refresh finds it', async (t) => {
+  const f = await createScheduledFixture(t);
+  await f.run(`INSERT INTO saved_searches (user_id, yard_id, make, status)
+               VALUES ('reader', 'ALL', 'HONDA', 'NEW')`);
+  f.onReconciled = async (options) => {
+    if (!options.hasMultipleLocations) throw new Error('source interrupted');
+  };
+  for (const rows of [[1, 2], [1]]) {
+    f.rows = rows;
+    await assert.rejects(f.scheduler.runMissedMorningJobs(due), /Max retries/);
+    assert.equal(await f.ready({ sessionID }), false);
+    assert.equal(f.posts.length + f.dms.length, 0);
+    await f.restart();
+  }
+  assert.equal((await f.query('ALL', 'ANY', 'ANY', 'ANY', 'INACTIVE')).length, YARDS.length);
+  f.onReconciled = null;
+  f.rows = [1, 2];
+  const result = await f.scheduler.runMissedMorningJobs(due);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.summary.newVehicleCount, 2 * YARDS.length);
+  for (const message of [f.posts[0], f.dms[0].payload]) {
+    const matches = message.embeds.filter((card) => card.data.description.includes('Row 2'));
+    assert.equal(matches.length, YARDS.length);
+  }
+  assert.equal((await f.scheduler.runDailyNotificationJob('20261216', due)).summary.newVehicleCount, 0);
+  assert.equal(f.dms.length, 1);
+});
+
+test('a second process cannot scrape over a running refresh or replace a completed one', async (t) => {
+  const f = await createScheduledFixture(t);
+  const worker = `
+    const { withScrapeLock } = require('./src/scraping/scrapeLock');
+    withScrapeLock('scheduled:20261215', async () => console.log('started'))
+      .catch(error => console.log(error.code));
+  `;
+  f.rows = [1];
+  let observed;
+  f.onReconciled = async (options) => {
+    if (options.hasMultipleLocations) {
+      const result = await execFile(process.execPath, ['-e', worker], { timeout: 15000 });
+      observed = result.stdout.trim();
+    }
+  };
+  await f.scheduler.ensureCurrentInventorySession(sessionID, due);
+  assert.equal(observed, 'SCRAPE_IN_PROGRESS');
+  assert.equal(await f.ready({ sessionID }), true);
+  const ids = async () => (await f.query(...arrivals, sessionID)).map((v) => v.id);
+  const published = await ids();
+  assert.equal(published.length, YARDS.length);
+  await f.run(`INSERT INTO saved_searches (user_id, yard_id, make, status)
+               VALUES ('reader', 'ALL', 'HONDA', 'NEW')`);
+  const count = f.calls.length;
+  // A second worker had observed an incomplete session before the first finished.
+  await f.restart();
+  f.onReconciled = null;
+  f.rows = [2];
+  await f.scheduler.scrapeAllJunkyards(sessionID);
+  assert.equal(f.calls.length, count);
+  assert.deepEqual(await ids(), published);
+  assert.equal((await f.scheduler.runMissedMorningJobs(due)).summary.newVehicleCount, YARDS.length);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.dms.length, 1);
+  assert.equal(f.dms[0].payload.embeds.length, YARDS.length);
+});
+
+test('legacy arrivals survive a missed attempt without promoting older active vehicles', async (t) => {
+  const f = await createScheduledFixture(t);
+  await f.run('ALTER TABLE vehicles DROP COLUMN discovery_session_id');
+  const insert = (row, status) => f.run(`
+    INSERT INTO vehicles (yard_id, vehicle_make, vehicle_model, vehicle_year,
+      row_number, vehicle_status, session_id)
+    VALUES (1020, 'HONDA', 'CIVIC', 2005, ?, ?, ?)`, [row, status, sessionID]);
+  await insert(1, 'NEW');
+  await insert(2, 'ACTIVE');
+  await f.restart();
+  const observe = (row) => f.inventory.insertOrUpdateVehicle(
+    1020, 'HONDA', 'CIVIC', 2005, row, '', sessionID, 'retry'
+  );
+  await observe(3);
+  await observe(4);
+  await f.inventory.markInactiveVehicles(sessionID, { yardIds: [1020], refreshID: 'retry' });
+  assert.equal((await f.query('ALL', 'ANY', 'ANY', 'ANY', 'INACTIVE')).length, 2);
+  await f.restart();
+  assert.equal((await observe(1)).status, 'NEW');
+  assert.equal((await observe(2)).status, 'ACTIVE');
+});
+
+test('exiting during a scrape releases the reservation for the next process', async (t) => {
+  const f = await createScheduledFixture(t);
+  const worker = `
+    const { withScrapeLock } = require('./src/scraping/scrapeLock');
+    withScrapeLock('scheduled:20261215', () => process.exit(0));
+  `;
+  await execFile(process.execPath, ['-e', worker], { timeout: 15000 });
+  await f.scheduler.ensureCurrentInventorySession(sessionID, due);
+  assert.equal(await f.ready({ sessionID }), true);
 });
