@@ -160,14 +160,26 @@ test('daily content IDs are stable across query order and change with content', 
   assert.notEqual(orderedFooter, changedFooter);
 });
 
+test('search cards sort newest first, break ties by model and preserve the query order', () => {
+  const rows = [
+    { vehicle_model: 'ALPHA', first_seen: '2026-01-01' },
+    { vehicle_model: 'ZETA', first_seen: '2026-01-03' },
+    { vehicle_model: 'BETA', first_seen: '2026-01-03' },
+  ].map(vehicle => ({ ...vehicle, vehicle_make: 'BMW', vehicle_year: 2010, yard_name: 'BOISE' }));
+  const page = buildMatchPages(Object.freeze(rows)).at(0).toJSON();
+  assert.match(page.description, /BETA.*ZETA.*ALPHA/s);
+});
+
 test('interactive pages and delivered matches agree at count, length, yard and arrival boundaries', () => {
   const row = { yard_name: 'BOISE', vehicle_make: 'BMW', vehicle_year: 2010, vehicle_model: '328I', vehicle_status: 'ACTIVE' };
   const rows = Array.from({ length: 26 }, (_, i) => ({ ...row, row_number: i + 1 }));
   assert.equal(buildMatchPages(rows.slice(0, 25)).length, 1);
   assert.equal(buildMatchPages(rows).length, 2);
   const mixed = [
-    ...rows, { ...row, vehicle_status: 'NEW' }, { ...row, yard_name: 'NAMPA' },
-    ...[1, 2].map(row_number => ({ ...row, yard_name: 'CALDWELL', notes: 'x'.repeat(2100), row_number })),
+    ...rows, { ...row, vehicle_status: 'NEW', row_number: 27 }, { ...row, yard_name: 'NAMPA', row_number: 28 },
+    ...[29, 30].map(row_number => ({
+      ...row, yard_name: 'CALDWELL', row_number, vehicle_model: 'LONG MODEL '.repeat(12), notes: 'x'.repeat(1950),
+    })),
   ];
   const pages = buildMatchPages(mixed);
   const batch = buildVehicleEmbeds(mixed, 'Matches', 'ACTIVE');
@@ -175,13 +187,17 @@ test('interactive pages and delivered matches agree at count, length, yard and a
   assert.equal(batch.length, pages.length);
   assert.equal(pages.at(0).data.author.name, 'New arrivals');
   assert.equal(pages.at(1).data.author.name, 'Still available');
+  const seen = [];
   const counts = batch.map((card, i) => {
     const page = pages.at(i).toJSON();
     assert.ok(page.description.length <= 4096);
     const delivered = card.toJSON();
     delivered.footer.text = `Page ${i + 1} of 6`;
     assert.deepEqual(page, delivered);
-    return page.description.split('•').length - 1;
+    const matches = [...page.description.matchAll(/Row (\d+)/g)];
+    seen.push(...matches.map(match => Number(match[1])));
+    return matches.length;
   });
   assert.deepEqual(counts, [1, 25, 1, 1, 1, 1]);
+  assert.deepEqual(seen.sort((a, b) => a - b), mixed.map(vehicle => vehicle.row_number));
 });

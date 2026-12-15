@@ -5,7 +5,6 @@ const {
   StringSelectMenuBuilder,
   EmbedBuilder,
 } = require('discord.js');
-const { buildSearchResultsEmbed } = require('./vehicleSearchResults');
 const { alertLabel } = require('../../utils/alertLabel');
 const { inventoryWebsiteUrl } = require('./inventoryWebsite');
 const { describeSearchGroup, getSearchGroup } = require('../../database/vehicleSearchGroups');
@@ -17,32 +16,25 @@ function buildSearchPage(searchState, criteria) {
     return new EmbedBuilder().setColor(0x0099ff).setTitle('Let’s fix this search')
       .setDescription(searchState.validationError.message);
   }
-  const card = searchState.pages?.at(searchState.currentPage);
-  if (card) return card;
-  const embed = buildSearchResultsEmbed({
-    location: searchState.location,
-    make: criteria.make,
-    model: criteria.model,
-    yearRange: criteria.yearRange,
-    status: criteria.status,
-    vehicles: searchState.vehicles,
-    currentPage: searchState.currentPage,
-    totalPages: searchState.totalPages,
-    suggestedModels: searchState.suggestedModels,
-    knownModel: searchState.knownModel,
-  });
-  if (searchState.vehicles.length === 0) {
-    const hint = searchState.knownModel
-      ? `${criteria.model === 'ANY' ? '' : 'Model recognized. '}No vehicles match these filters right now. Save Alert to watch for matches, or broaden your search.`
-      : searchState.suggestedModels?.length ? 'Did you mean another model? Choose a suggestion below, or edit your search.'
-        : 'No vehicles match these filters right now. Check the spelling or try another location.';
-    embed.setTitle(alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256))
-      .setDescription([hint, describeSearchGroup(criteria.make, criteria.model, { full: true })].filter(Boolean).join('\n\n'));
-  }
+  if (searchState.vehicles.length) return searchState.pages.at(searchState.currentPage);
+  return buildEmptySearchPage(searchState, criteria);
+}
+
+function buildEmptySearchPage(searchState, criteria) {
+  const hint = searchState.knownModel
+    ? `${criteria.model === 'ANY' ? '' : 'Model recognized. '}No vehicles match these filters right now. Save Alert to watch for matches, or broaden your search.`
+    : searchState.suggestedModels?.length ? 'Did you mean another model? Choose a suggestion below, or edit your search.'
+      : 'No vehicles match these filters right now. Check the spelling or try another location.';
+  const description = [hint, describeSearchGroup(criteria.make, criteria.model, { full: true })];
   if (searchState.groups?.some((group) => group.aliases?.includes(normalizeModelForLooseComparison(criteria.model)))) {
-    embed.setDescription(`${embed.data.description}\n\nChoose the generation preset below to apply its model/year filters. The chassis itself is not verified.`);
+    description.push('Choose the generation preset below to apply its model/year filters. The chassis itself is not verified.');
   }
-  return embed;
+  return new EmbedBuilder()
+    .setColor(0x0099ff)
+    .setTitle(alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256))
+    .setDescription(description.filter(Boolean).join('\n\n'))
+    .setTimestamp()
+    .setFooter({ text: '0 matches' });
 }
 
 function buildValidationComponents(searchState, editButton) {

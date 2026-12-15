@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { withInteractionResponses } = require('../test-support/interactionResponses');
 const {
+  createSearchState,
   handleSearchAction,
 } = require('../src/bot/handlers/searchInteractionActions');
 const {
@@ -72,20 +73,13 @@ test('relocate action rejects an empty location without querying', async () => {
 test('previous action moves back one page and updates the shared session', async () => {
   const interaction = makeInteraction();
   const session = makeSession();
+  session.searchState = await createSearchState('boise', criteria, {
+    queryVehicles: async () => Array.from({ length: 26 }, (_, i) => ({
+      yard_name: 'BOISE', row_number: i + 1,
+      vehicle_make: 'TOYOTA', vehicle_model: 'CAMRY', vehicle_year: 2005,
+    })),
+  });
   session.searchState.currentPage = 1;
-  session.searchState.totalPages = 2;
-  session.searchState.vehicles = [
-    {
-      yard_name: 'BOISE',
-      row_number: 7,
-      vehicle_make: 'TOYOTA',
-      vehicle_model: 'CAMRY',
-      vehicle_year: 2005,
-      first_seen: '2026-01-01T00:00:00.000Z',
-      last_updated: '2026-01-02T00:00:00.000Z',
-      notes: '',
-    },
-  ];
 
   await handleSearchAction(
     interaction,
