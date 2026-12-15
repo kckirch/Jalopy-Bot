@@ -1,4 +1,11 @@
-function getSchedulerContext(date, timeZone) {
+const DEFAULT_SCHEDULER_TIMEZONE = 'Etc/GMT+7';
+
+function resolveSchedulerTimezone(env = process.env) {
+  const configured = String(env.SCHEDULER_TIMEZONE || '').trim();
+  return configured || DEFAULT_SCHEDULER_TIMEZONE;
+}
+
+function getSchedulerContext(date, timeZone = resolveSchedulerTimezone()) {
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -21,4 +28,4 @@ function getSchedulerContext(date, timeZone) {
   };
 }
 
-module.exports = { getSchedulerContext };
+module.exports = { DEFAULT_SCHEDULER_TIMEZONE, getSchedulerContext, resolveSchedulerTimezone };

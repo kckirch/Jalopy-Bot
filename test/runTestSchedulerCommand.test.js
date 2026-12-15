@@ -149,3 +149,14 @@ test('handleRunTestSchedulerCommand denies users without elevated permissions', 
     ephemeral: true,
   });
 });
+
+test('the manual recovery command reports incomplete deliveries', async () => {
+  const replies = [];
+  await withRunTestSchedulerCommandMocks({ runMissedMorningJobs: async () => ({ status: 'failed' }) },
+    async (handle) => handle({
+      memberPermissions: { has: () => true },
+      deferReply: async () => {},
+      editReply: async (message) => replies.push(message),
+    }));
+  assert.match(replies[0], /incomplete/);
+});

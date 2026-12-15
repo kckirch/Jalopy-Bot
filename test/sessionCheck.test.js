@@ -49,6 +49,8 @@ test('checkSessionUpdates accepts a completed current inventory session', async 
 
     assert.equal(result, true);
     assert.match(capturedSql, /session_id = \?/);
+    assert.match(capturedSql, /FROM inventory_refreshes/);
+    assert.match(capturedSql, /COUNT\(DISTINCT refresh_id\) = 1/);
     assert.match(capturedSql, /COUNT\(DISTINCT yard_id\)/);
     assert.deepEqual(capturedParams, ['20260810', 1020, 1021, 1119]);
   });
