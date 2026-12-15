@@ -38,18 +38,18 @@ async function createSearchState(targetLocation, criteria, dependencies) {
   const knownModel = targetVehicles.length > 0 || criteria.model === 'ANY' || Boolean(group) ||
     suggestions.some((model) => normalize(model) === normalize(criteria.model));
   const suggestedModels = knownModel ? [] : suggestions.filter((model) => normalize(model) !== normalize(criteria.model));
-  const cards = buildMatchPages(targetVehicles, criteria.status);
+  const pages = buildMatchPages(targetVehicles, criteria.status);
 
   return {
     location: targetLocation,
     yardId: targetYardId,
     vehicles: targetVehicles,
-    cards,
+    pages,
     suggestedModels,
     knownModel,
     groups: getSearchGroups(criteria.make, criteria.model),
     currentPage: 0,
-    totalPages: cards.length,
+    totalPages: pages.length,
   };
 }
 

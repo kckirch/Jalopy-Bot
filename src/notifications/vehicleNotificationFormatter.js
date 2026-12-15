@@ -33,49 +33,81 @@ function dailyLine(vehicle, sessionID) {
   return lines.join('\n');
 }
 
-function yardCards(vehicles, sessionID) {
-  const cards = [];
-  let card, previousMake, previousYard, count;
-  for (const vehicle of vehicles) {
-    const yard = vehicle.yard_name || 'Unknown yard';
-    const line = dailyLine(vehicle, sessionID);
-    const gap = sessionID && previousMake === vehicle.vehicle_make ? '\n' : '\n\n';
-    if (yard !== previousYard || count === 25 || card.data.description.length + gap.length + line.length > 4096) {
-      const { name, color } = yardEmbedStyle(yard);
-      card = new EmbedBuilder().setTitle(name).setColor(color).setDescription(line);
-      cards.push(card);
-      count = 0;
+function lineGap(previous, vehicle, sessionID) {
+  return sessionID && previous.vehicle_make === vehicle.vehicle_make ? '\n' : '\n\n';
+}
+
+function yardName(vehicle) {
+  return vehicle.yard_name || 'Unknown yard';
+}
+
+function isArrival(vehicle) {
+  return vehicle.vehicle_status === 'NEW';
+}
+
+// Measure once to respect both Discord limits. Keep only the sorted rows and
+// page offsets in a session, never the text or embed for an unvisited page.
+function planYardPages(rows, separateArrivals, sessionID) {
+  const starts = [];
+  let length = 0;
+  for (const [index, row] of rows.entries()) {
+    const previous = rows[index - 1];
+    const size = dailyLine(row, sessionID).length;
+    const gap = previous ? lineGap(previous, row, sessionID).length : 0;
+    if (!previous || yardName(previous) !== yardName(row) ||
+        (separateArrivals && isArrival(previous) !== isArrival(row)) ||
+        index - starts.at(-1) === 25 || length + gap + size > 4096) {
+      starts.push(index);
+      length = size;
     } else {
-      card.setDescription(card.data.description + gap + line);
+      length += gap + size;
     }
-    count++;
-    previousYard = yard;
-    previousMake = vehicle.vehicle_make;
   }
-  return cards;
+
+  function render(index) {
+    const start = starts[index];
+    if (start === undefined) return;
+    const first = rows[start];
+    const end = starts[index + 1] ?? rows.length;
+    let text = dailyLine(first, sessionID);
+    for (let i = start + 1; i < end; i++) {
+      text += lineGap(rows[i - 1], rows[i], sessionID) + dailyLine(rows[i], sessionID);
+    }
+    const { name, color } = yardEmbedStyle(yardName(first));
+    const card = new EmbedBuilder().setTitle(name).setColor(color).setDescription(text);
+    if (separateArrivals) card.setAuthor({ name: isArrival(first) ? 'New arrivals' : 'Still available' });
+    return card;
+  }
+
+  return { length: starts.length, render };
 }
 
 function buildSavedSearchTitle(search) {
   return `${alertLabel(search.make, search.model, search.year_range)} · ${search.yard_name} · ${{ ACTIVE: "Available vehicles", NEW: "New arrivals", INACTIVE: "Inactive vehicles" }[search.status || "ACTIVE"] || search.status}`;
 }
 
-function buildVehicleEmbeds(vehicles, title, status) {
+function planMatches(vehicles, status) {
+  const separateArrivals = status === 'ACTIVE';
   const sorted = [...vehicles].sort((a, b) =>
+    (separateArrivals && Number(isArrival(b)) - Number(isArrival(a))) ||
     String(a.yard_name ?? '').localeCompare(String(b.yard_name ?? '')) ||
     String(b.first_seen ?? '').replace('T', ' ').localeCompare(String(a.first_seen ?? '').replace('T', ' ')) ||
     getDailyVehicleSortKey(a).localeCompare(getDailyVehicleSortKey(b))
   );
-  const cards = status === 'ACTIVE'
-    ? ['New arrivals', 'Still available'].flatMap((name, index) =>
-      yardCards(sorted.filter(v => (v.vehicle_status === 'NEW') === (index === 0)))
-        .map(card => card.setAuthor({ name })))
-    : yardCards(sorted);
-  return cards.map((card, i) => card.setFooter({ text: `${title} · ${i + 1}/${cards.length}` }));
+  return planYardPages(sorted, separateArrivals);
+}
+
+function buildVehicleEmbeds(vehicles, title, status) {
+  const pages = planMatches(vehicles, status);
+  return Array.from(pages, (_, i) => pages.render(i).setFooter({ text: `${title} · ${i + 1}/${pages.length}` }));
 }
 
 function buildMatchPages(vehicles, status) {
-  const cards = buildVehicleEmbeds(vehicles, '', status || 'ACTIVE');
-  return cards.map((card, i) => card.setFooter({ text: `Page ${i + 1} of ${cards.length}` }));
+  const pages = planMatches(vehicles, status || 'ACTIVE');
+  return {
+    length: pages.length,
+    at: (i) => pages.render(i)?.setFooter({ text: `Page ${i + 1} of ${pages.length}` }),
+  };
 }
 
 function getDailyNotificationFooterPrefix(sessionID) {
@@ -113,10 +145,8 @@ function buildDailyVehicleEmbeds(vehicles, sessionID) {
     const sortedVehicles = [...vehicles].sort((left, right) =>
       getDailyVehicleSortKey(left).localeCompare(getDailyVehicleSortKey(right))
     );
-    return applyDailyFooters(
-      yardCards(sortedVehicles, sessionID),
-      sessionID
-    );
+    const pages = planYardPages(sortedVehicles, false, sessionID);
+    return applyDailyFooters(Array.from(pages, (_, i) => pages.render(i)), sessionID);
   }
 
   return [

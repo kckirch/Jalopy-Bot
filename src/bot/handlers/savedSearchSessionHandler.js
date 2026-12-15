@@ -184,6 +184,7 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
   let busy = false;
   let expired = false;
   async function clearExpiredControls() {
+    session.showSaved();
     try {
       await interaction.editReply({
         content: expiredMessage,
@@ -216,14 +217,7 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
         return;
       }
       pendingDeleteId = action === 'delete' ? searchId : null;
-      await handleSessionAction(
-        componentInteraction,
-        collector,
-        session,
-        dependencies,
-        action,
-        index
-      );
+      await handleSessionAction(componentInteraction, collector, session, dependencies, action, index);
     } catch (error) {
       console.error('Saved search interaction failed:', summarizeError(error));
       const reply = componentInteraction.deferred || componentInteraction.replied ? 'followUp' : 'reply';

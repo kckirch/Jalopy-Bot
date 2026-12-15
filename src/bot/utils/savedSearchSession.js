@@ -165,7 +165,7 @@ class SavedSearchSession {
     return this.#savedSearches[this.#clampIndex(index)];
   }
 
-  showSaved(index) {
+  showSaved(index = this.#currentIndex) {
     this.#resultsState = null;
     this.#currentIndex = this.#clampIndex(index);
   }
@@ -177,16 +177,16 @@ class SavedSearchSession {
   activateResults(index, vehicles, suggestedModels) {
     this.#currentIndex = this.#clampIndex(index);
     const currentSearch = this.getSearch();
-    const cards = buildMatchPages(vehicles, currentSearch.status);
+    const pages = buildMatchPages(vehicles, currentSearch.status);
     this.#resultsState = {
       searchId: currentSearch.id,
-      cards,
+      pages,
       website: inventoryWebsiteUrl({ yardId: currentSearch.yard_id, vehicles }, {
         make: currentSearch.make || 'ANY', model: currentSearch.model || 'ANY',
         yearRange: currentSearch.year_range || 'ANY', status: currentSearch.status || 'ACTIVE',
       }),
       currentPage: 0,
-      totalPages: cards.length,
+      totalPages: pages.length,
       suggestedModels,
     };
   }
@@ -266,7 +266,7 @@ class SavedSearchSession {
 
   buildResultsViewPayload() {
     const currentSearch = this.getSearch();
-    const card = this.#resultsState.cards[this.#resultsState.currentPage];
+    const card = this.#resultsState.pages.at(this.#resultsState.currentPage);
     return {
       content: card ? [alertLabel(currentSearch.make, currentSearch.model, currentSearch.year_range),
         describeSearchGroup(currentSearch.make, currentSearch.model)].filter(Boolean).join(' · ') : '',
