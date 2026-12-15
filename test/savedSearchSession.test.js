@@ -204,7 +204,7 @@ test('details and confirmation show complete exclusion lists while retaining the
 });
 
 test('models without exclusions keep their existing labels', () => {
-  for (const [model, label] of [['EXACT: 328I', '328I only'], ['FAMILY: 3 SERIES', '3 SERIES'], ['ANY', 'BMW']]) {
+  for (const [model, label] of [['EXACT: 328I', '328I only'], ['FAMILY: 3 SERIES', '3 Series family'], ['ANY', 'BMW']]) {
     const session = new SavedSearchSession([createSavedSearch({ make: 'BMW', model })]);
     const embed = session.buildDeleteConfirmationPayload(0).embeds[0].toJSON();
     assert.ok(embed.title.includes(label));

@@ -130,3 +130,14 @@ test('new input validation is shared by commands and modal submissions', () => {
   }
   assert.equal(validateSearchCriteria(normalizeSearchCriteria({ make: 'BMW', model: 'FAMILY: 3 SERIES' })), null);
 });
+
+test('only plain shortcuts that actually expand describe related models', () => {
+  for (const [make, model] of [['BMW', '3 SERIES'], ['ANY', '3-Series'], ['GMC', '1500'], ['BENZ', 'E CLASS']]) {
+    assert.match(describeSearchGroup(make, model), /related models/);
+  }
+  for (const model of ['328I', 'X5', 'EXACT: 3 SERIES', 'ANY']) {
+    assert.equal(describeSearchGroup('BMW', model), '');
+  }
+  assert.equal(describeSearchGroup('LEXUS', '3 SERIES'), '');
+  assert.equal(describeSearchGroup('ANY', 'COROLLA'), '');
+});
