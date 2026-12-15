@@ -164,31 +164,44 @@ test('a broad search builds just the requested page and drops the rows on expiry
   assert.equal(vehicles.length, 3000);
 });
 
-test('collector owns pagination state and enforces its owner filter', async () => {
-  const message = makeMessage();
-  const initialSearchState = {
-    location: 'boise',
-    yardId: 1020,
-    vehicles: Array.from({ length: 21 }, (_, index) => makeVehicle(index)),
-    suggestedModels: [],
-    currentPage: 0,
-    totalPages: 2,
-  };
-  const collector = attachTestCollector(message, initialSearchState);
+function singleYardState(count) {
+  return createSearchState('boise', criteria, {
+    queryVehicles: async () => Array.from({ length: count }, (_, i) => makeVehicle(i + 1)),
+  });
+}
 
+test('collector enforces its owner filter', async () => {
+  const collector = attachTestCollector(makeMessage(), await singleYardState(1));
   assert.equal(collector.options.time, 120000);
   assert.equal(collector.options.filter({ user: { id: 'user-1' } }), true);
   assert.equal(collector.options.filter({ user: { id: 'user-2' } }), false);
-
-  const interaction = makeActionInteraction('next');
-  await collector.emitCollect(interaction);
-
-  assert.equal(interaction.updates.length, 1);
-  assert.equal(interaction.updates[0].embeds[0].data.footer.text, 'Page 2 of 2');
-  const pagingButtons = interaction.updates[0].components[0].components;
-  assert.equal(pagingButtons[0].data.disabled, false);
-  assert.equal(pagingButtons[1].data.disabled, true);
 });
+
+for (const [count, pageSizes] of [[1, [1]], [25, [25]], [26, [25, 1]]]) {
+  test(`single-yard search pages through ${count} matches and stops at both ends`, async () => {
+    const state = await singleYardState(count);
+    const collector = attachTestCollector(makeMessage(), state);
+    const move = async (action) => {
+      const interaction = makeActionInteraction(action);
+      await collector.emitCollect(interaction);
+      return interaction.updates[0];
+    };
+    function checkPage(payload, index) {
+      const card = payload.embeds[0].toJSON();
+      assert.equal(card.footer.text, `Page ${index + 1} of ${pageSizes.length}`);
+      assert.equal(card.description.match(/• /g).length, pageSizes[index]);
+      const [previous, next] = payload.components[0].toJSON().components;
+      assert.equal(previous.disabled, index === 0);
+      assert.equal(next.disabled, index === pageSizes.length - 1);
+    }
+
+    checkPage(buildSearchViewPayload(state, criteria), 0);
+    checkPage(await move('previous'), 0);
+    checkPage(await move('next'), pageSizes.length - 1);
+    checkPage(await move('next'), pageSizes.length - 1);
+    checkPage(await move('previous'), 0);
+  });
+}
 
 test('collector rejects expired, cross-user, and unsupported actions', async () => {
   const collector = attachTestCollector(makeMessage(), {
@@ -219,7 +232,7 @@ test('collector rejects expired, cross-user, and unsupported actions', async () 
   }
 });
 
-function makeRealSearchSession(client, messageId) {
+async function makeRealSearchSession(client, messageId) {
   const message = {
     client,
     id: messageId,
@@ -229,14 +242,7 @@ function makeRealSearchSession(client, messageId) {
     createMessageComponentCollector: Message.prototype.createMessageComponentCollector,
     async edit(payload) { this.edits.push(payload); },
   };
-  const state = {
-    location: 'boise',
-    yardId: 1020,
-    vehicles: Array.from({ length: 41 }, (_, index) => makeVehicle(index)),
-    suggestedModels: [],
-    currentPage: 0,
-    totalPages: 3,
-  };
+  const state = await singleYardState(26);
   return { message, state, collector: attachTestCollector(message, state) };
 }
 
@@ -253,8 +259,8 @@ function makeRealInteraction(messageId, userId = 'user-1') {
 
 test('real Discord collectors isolate simultaneous searches and reject other users', async (t) => {
   const client = new Client({ intents: [] });
-  const first = makeRealSearchSession(client, 'message-1');
-  const second = makeRealSearchSession(client, 'message-2');
+  const first = await makeRealSearchSession(client, 'message-1');
+  const second = await makeRealSearchSession(client, 'message-2');
   t.after(async () => {
     first.collector.stop();
     second.collector.stop();
@@ -277,7 +283,7 @@ test('real Discord collectors isolate simultaneous searches and reject other use
 
 test('real Discord collector expiry disables controls and rejects later clicks', async (t) => {
   const client = new Client({ intents: [] });
-  const { message, state, collector } = makeRealSearchSession(client, 'message-1');
+  const { message, state, collector } = await makeRealSearchSession(client, 'message-1');
   t.after(async () => {
     collector.stop();
     await client.destroy();

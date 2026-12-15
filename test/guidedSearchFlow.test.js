@@ -68,13 +68,17 @@ test.after(async () => {
 test('make and multi-edit model typos recover privately while preserving every other filter', async () => {
   const search = await start({ make: 'TOYTA', model: 'CORROLA', year: '2008', status: 'ACTIVE' });
   assert.deepEqual(search.deferOptions, { flags: MessageFlags.Ephemeral });
+  assert.equal(search.replies[0].embeds[0].data.title, 'Let’s fix this search');
+  assert.deepEqual(controls(search.replies[0]).map(c => c.custom_id), ['search:edit', 'search:make']);
   assert(controls(search.replies[0]).some((control) => control.options?.some((option) => option.value === 'TOYOTA')));
   const fixedMake = await click(search, 'make', { values: ['TOYOTA'] });
   const suggestions = controls(fixedMake.updates[0]).find((control) => control.custom_id === 'search:model');
+  assert.match(fixedMake.updates[0].embeds[0].data.description, /Choose a suggestion/);
   assert(suggestions.options.some((option) => option.value === 'COROLLA'));
+  assert.ok(suggestions.options.length <= 8);
   const fixedModel = await click(search, 'model', { values: ['COROLLA'] });
   assert.equal(fixedModel.updates[0].embeds[0].data.footer.text, '0 matches');
-  assert.match(fixedModel.updates[0].embeds[0].data.description, /recognized/);
+  assert.match(fixedModel.updates[0].embeds[0].data.description, /recognized.*Save Alert.*broaden/);
   await click(search, 'save');
   const [saved] = await searches.getSavedSearches('guided-user');
   assert.deepEqual([saved.make, saved.model, saved.year_range, saved.yard_id, saved.status], ['TOYOTA', 'COROLLA', '2008', '1020', 'ACTIVE']);
