@@ -518,6 +518,10 @@ committed photo or reclaim the slot by touching the database directly.
 
 ### Optional private Garage alerts service
 
-`npm run start:garage-alerts` is a separate loopback-only service for the website's signed-in Garage. It reads the same `saved_searches` table the Discord commands and notification job use. It requires an existing absolute `VEHICLE_DB_PATH`, the pilot owner's `GARAGE_ADMIN_DISCORD_ID`, and a server-only `GARAGE_ALERTS_KEY`. It does not start Discord or send messages. The listener defaults to port 8791 on loopback.
+Run `npm run start:garage-alerts` to start `src/api/garageAlertServer.js`. This separate service listens on loopback (port 8791 by default) and uses the same saved alerts as Discord. It starts no Discord client and sends no notifications.
 
-Reads work with SQLite opened read-only by default. Writes require `GARAGE_ALERTS_WRITE_ENABLED=true` on both the service and the website. Keep that unset until verifying in a disposable database that Discord-created rows show on the website, website updates show in Discord, a stale editor cannot overwrite a newer setting, and unrelated identities cannot read or change the owner’s alerts. The browser does not receive the service key or choose the owner identity. To suspend editing, disable the flags; the website keeps reading existing alerts.
+Set `VEHICLE_DB_PATH` to an existing absolute database path outside the checkout. Provide the owner’s `GARAGE_ADMIN_DISCORD_ID` and a dedicated server-only `GARAGE_ALERTS_KEY`. Keep the key out of the browser and logs. The service opens SQLite read-only by default.
+
+To allow the configured owner to preview, create, edit, pause, resume and delete alerts, set `GARAGE_ALERTS_OWNER_MANAGE=true` **on the service** and restart it. This executable ignores `GARAGE_ALERTS_WRITE_ENABLED`. Changing a website setting alone cannot disable owner edits.
+
+Before enabling edits, use a disposable database to check that Discord and Garage see the same changes, stale revisions are rejected and another account cannot read or modify the owner’s alerts. To restore read-only operation, unset `GARAGE_ALERTS_OWNER_MANAGE` and restart the service. Reload the list and confirm that a write on the fixture returns 405 with the saved rows unchanged.
