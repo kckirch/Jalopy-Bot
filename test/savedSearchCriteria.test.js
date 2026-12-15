@@ -56,3 +56,12 @@ test('saved-search criteria match yard sets and normalized values', () => {
 test('saved-search values are trimmed and case normalized', () => {
   assert.equal(normalizeSavedSearchValue(' active '), 'ACTIVE');
 });
+
+test('only spaces around year delimiters are insignificant', () => {
+  const criteria = { yardId: '1020', make: 'BMW', model: '328I', status: 'ACTIVE', yearRange: '2008-2012,2015' };
+  const stored = { ...criteria, yard_id: '1020', year_range: ' 2008 - 2012 , 2015 ' };
+  assert.ok(matchesSavedSearchCriteria(stored, criteria));
+  for (const yearRange of ['2008-2011,2015', '2008-2012', '20 08-2012,2015', '2012-2008,2015']) {
+    assert.equal(matchesSavedSearchCriteria(stored, { ...criteria, yearRange }), false);
+  }
+});

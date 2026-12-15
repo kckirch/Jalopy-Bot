@@ -57,6 +57,11 @@ function modelComparisonKey(value) {
   return exact === null ? normalizeModelForLooseComparison(normalized) : 'EXACT:' + exact;
 }
 
+// Compare delimiters without rewriting stored filters or changing year validation.
+function yearComparisonKey(value) {
+  return normalizeSavedSearchValue(value).replace(/\s*([,-])\s*/g, '$1');
+}
+
 function matchesSavedSearchCriteria(
   savedSearch,
   { yardId, make, model, yearRange, status }
@@ -70,8 +75,7 @@ function matchesSavedSearchCriteria(
     (reverseMakeAliases[normalizeSavedSearchValue(savedSearch.make)] || normalizeSavedSearchValue(savedSearch.make)) ===
       (reverseMakeAliases[normalizeSavedSearchValue(make)] || normalizeSavedSearchValue(make)) &&
     modelComparisonKey(savedSearch.model) === modelComparisonKey(model) &&
-    normalizeSavedSearchValue(savedSearch.year_range) ===
-      normalizeSavedSearchValue(yearRange) &&
+    yearComparisonKey(savedSearch.year_range) === yearComparisonKey(yearRange) &&
     normalizeSavedSearchValue(savedSearch.status) ===
       normalizeSavedSearchValue(status)
   );

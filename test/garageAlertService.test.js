@@ -182,3 +182,30 @@ test('literal punctuation and the Cherokee exception also apply to saved alert p
     assert.deepEqual(result.matches.map((match) => match.row), [row]);
   }
 });
+
+for (const [first, second] of [
+  ['2008-2012', '2008 - 2012'],
+  ['2008 - 2012', '2008-2012'],
+  ['2004, 2008 - 2012', '2004,2008-2012'],
+]) {
+  test(`saving ${first} rejects an equivalent create or edit without changing stored filters`, async (t) => {
+    const { db, request } = await fixture(t);
+    const create = (yearRange) => request(owner, { ...base, action: 'create', yearRange });
+    assert.equal((await create(first))[0], 200);
+    const duplicate = [409, { error: 'duplicate' }];
+    assert.deepEqual(await create(second), duplicate);
+    const rows = () => db.prepare('SELECT id, year_range FROM saved_searches ORDER BY id').all();
+    assert.deepEqual(rows().map((row) => row.year_range), [first]);
+    assert.equal((await create('2008-2013'))[0], 200);
+    const [, { alerts }] = await request(owner);
+    const edit = (alert, yearRange) => request(owner,
+      { ...base, action: 'edit', id: alert.id, revision: alert.revision, yearRange });
+    const original = alerts.find((alert) => alert.id === rows()[0].id);
+    const different = alerts.find((alert) => alert.id !== original.id);
+    assert.deepEqual(await edit(different, second), duplicate);
+    assert.equal((await edit(original, first))[0], 200);
+    assert.equal((await create('2012 - 2008'))[0], 400);
+    assert.equal((await create('20 08-2012'))[0], 400);
+    assert.deepEqual(rows().map((row) => row.year_range), [first, '2008-2013']);
+  });
+}
