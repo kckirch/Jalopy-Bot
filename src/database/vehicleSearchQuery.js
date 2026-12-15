@@ -53,7 +53,7 @@ function buildVehicleQuery(yardId, make, model, yearInput, status, sessionID) {
   const params = [];
   const conditions = [STATUS_CONDITIONS.get(status) || "vehicle_status != 'INACTIVE'"];
 
-  if (Array.isArray(yardIds) && yardIds.length > 0) {
+  if (yardIds.length > 0) {
     conditions.push(`yard_id IN (${yardIds.map(() => '?').join(', ')})`);
     params.push(...yardIds);
   }
