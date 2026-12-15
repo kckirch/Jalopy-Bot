@@ -105,9 +105,9 @@ async function ensureCurrentInventorySession(
   return { sessionID, scraped: true };
 }
 
-async function markJobFailedPreservingError(sessionID, originalError) {
+async function markJobFailedPreservingError(sessionID, attemptID, originalError) {
   try {
-    await failNotificationRun(sessionID);
+    await failNotificationRun(sessionID, attemptID);
   } catch (ledgerError) {
     console.error(
       'Failed to record scheduled notification failure:',
@@ -124,20 +124,20 @@ async function runDailyNotificationJob(sessionID, options) {
     return { status: 'already-completed', summary: existing.summary };
   }
 
-  const claimed = await claimNotificationRun(sessionID);
-  if (!claimed) return { status: 'already-running', summary: null };
+  const attemptID = await claimNotificationRun(sessionID);
+  if (!attemptID) return { status: 'already-running', summary: null };
 
   try {
-    const tracker = createDeliveryTracker(sessionID);
+    const tracker = createDeliveryTracker(sessionID, attemptID);
     const summary = await processDailySavedSearches({ sessionID, tracker });
-    if (summary.savedSearchFailures || summary.unresolvedDeliveries) {
-      await failNotificationRun(sessionID, summary);
-      return { status: 'failed', summary };
-    }
-    await finishNotificationRun(sessionID, 'completed', summary);
-    return { status: 'completed', summary };
+    const failed = summary.savedSearchFailures || summary.unresolvedDeliveries;
+    const recorded = failed
+      ? await failNotificationRun(sessionID, attemptID, summary)
+      : await finishNotificationRun(sessionID, attemptID, 'completed', summary);
+    if (!recorded) return { status: 'superseded', summary: null };
+    return { status: failed ? 'failed' : 'completed', summary };
   } catch (error) {
-    return markJobFailedPreservingError(sessionID, error);
+    return markJobFailedPreservingError(sessionID, attemptID, error);
   }
 }
 

@@ -96,6 +96,7 @@ const CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL = `
     started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME,
     summary TEXT,
+    attempt_id TEXT,
     PRIMARY KEY (job_name, session_id)
   );
 `;
@@ -155,6 +156,7 @@ async function setupDatabase() {
     console.log('Saved searches table setup complete.');
 
     await runSQL(CREATE_SCHEDULED_JOB_RUNS_TABLE_SQL);
+    await ensureColumns('scheduled_job_runs', [{ name: 'attempt_id', definition: 'TEXT' }]);
     await runSQL(CREATE_NOTIFICATION_DELIVERIES_SQL);
     console.log('Scheduled job runs table setup complete.');
 

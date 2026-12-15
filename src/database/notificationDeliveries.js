@@ -1,21 +1,23 @@
 const { createHash } = require('node:crypto');
 const { promisify } = require('node:util');
 const { db } = require('./database');
+const { JOB_NAME } = require('./notificationRunLedger');
 
 const get = promisify(db.get).bind(db);
 
 // Leave a part unresolved if the process exits or the send outcome is ambiguous.
 // Only a definite rejection can return that part to automatic recovery.
-async function reservePart(key, hash, total, confirmed) {
+async function reservePart(key, hash, total, confirmed, attemptID) {
   const row = await get(`
     INSERT INTO notification_deliveries (session_id, search_id, plan_hash, total_parts, state)
-    VALUES (?, ?, ?, ?, 'unresolved')
+    SELECT ?, ?, ?, ?, 'unresolved' FROM scheduled_job_runs
+    WHERE job_name = ? AND session_id = ? AND attempt_id = ? AND status = 'running'
     ON CONFLICT(session_id, search_id) DO UPDATE SET
       state = 'unresolved', updated_at = CURRENT_TIMESTAMP,
       plan_hash = excluded.plan_hash, total_parts = excluded.total_parts
     WHERE state = 'ready' AND confirmed_parts = ?
       AND (confirmed_parts = 0 OR plan_hash = excluded.plan_hash)
-    RETURNING confirmed_parts`, [...key, hash, total, confirmed]);
+    RETURNING confirmed_parts`, [...key, hash, total, JOB_NAME, key[0], attemptID, confirmed]);
   if (!row) throw new Error('Notification part needs review before delivery.');
 }
 
@@ -31,7 +33,7 @@ async function recordResult(key, hash, confirmed, sent) {
   if (!row) throw new Error('Notification receipt could not be recorded.');
 }
 
-function createDeliveryTracker(sessionID) {
+function createDeliveryTracker(sessionID, attemptID) {
   return {
     async sent(searchId) {
       const row = await get(`SELECT state FROM notification_deliveries
@@ -54,7 +56,7 @@ function createDeliveryTracker(sessionID) {
         throw new Error('The partially delivered notification changed. Review before continuing.');
       }
       for (let part = receipt?.confirmed_parts ?? 0; part < chunks.length; part += 1) {
-        await reservePart(key, hash, chunks.length, part);
+        await reservePart(key, hash, chunks.length, part, attemptID);
         try {
           await send(part);
         } catch (error) {
