@@ -31,6 +31,12 @@ async function runSavedSearch(interaction, session, index, dependencies) {
   await interaction.editReply(session.buildResultsViewPayload());
 }
 
+const expiredMessage = 'Controls expired. Reopen to view current alerts.';
+
+function reopenView(searchId) {
+  return { embeds: [], components: [manageAlertsRow(searchId, 'Reopen')] };
+}
+
 async function refreshChangedSearch(interaction, collector, session, index, dependencies) {
   const id = session.getSearch(index).id;
   const rows = await dependencies.getSavedSearches(interaction.user.id);
@@ -46,7 +52,7 @@ async function refreshChangedSearch(interaction, collector, session, index, depe
   session.remove(index);
   const empty = session.isEmpty();
   await interaction.editReply({
-    ...(empty ? { embeds: [], components: [] } : session.buildSavedViewPayload()),
+    ...(empty ? reopenView() : session.buildSavedViewPayload()),
     content: 'This alert is no longer in your saved alerts.',
   });
   if (empty) collector.stop('all_deleted');
@@ -61,8 +67,7 @@ async function deleteSearch(interaction, collector, session, index, dependencies
   if (session.isEmpty()) {
     await interaction.editReply({
       content: 'Alert removed. You have no saved alerts left. Use `/search` to create one.',
-      embeds: [],
-      components: [],
+      ...reopenView(),
     });
     collector.stop('all_deleted');
     return;
@@ -181,8 +186,8 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
   async function clearExpiredControls() {
     try {
       await interaction.editReply({
-        content: 'Alert manager expired · Your saved alerts haven’t changed.',
-        components: [manageAlertsRow(session.getSearch()?.id, 'Reopen')],
+        content: expiredMessage,
+        ...reopenView(session.getSearch()?.id),
       });
     } catch (error) {
       console.error('Unable to disable saved-search carousel buttons:', summarizeError(error));
@@ -190,8 +195,10 @@ async function startSavedSearchSession(interaction, savedSearches, dependencies)
   }
   let pendingDeleteId = null;
   collector.on('collect', async (componentInteraction) => {
-    if (busy) {
-      await componentInteraction.reply({ content: 'Still processing your previous action. Please wait a moment.', ephemeral: true })
+    const ended = expired || session.isEmpty();
+    if (ended || busy) {
+      const content = ended ? expiredMessage : 'Still processing your previous action. Please wait a moment.';
+      await componentInteraction.reply({ content, ephemeral: true })
         .catch((error) => console.error('Unable to reply to repeated saved-search action:', summarizeError(error)));
       return;
     }
