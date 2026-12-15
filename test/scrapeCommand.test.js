@@ -269,3 +269,22 @@ test('scrape command reports busy state when another scrape holds the lock', asy
   assert.equal(interaction.editReplyCalls.length, 1);
   assert.match(interaction.editReplyCalls[0].content, /already running/i);
 });
+
+test('the default command uses the configured local day across all manual yards', async (t) => {
+  const previous = process.env.SCHEDULER_TIMEZONE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SCHEDULER_TIMEZONE;
+    else process.env.SCHEDULER_TIMEZONE = previous;
+  });
+  process.env.SCHEDULER_TIMEZONE = 'America/Boise';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-07-15T05:59:59Z') });
+  const calls = [];
+  const scrape = async (options) => calls.push(options);
+  await handleScrapeCommand(createInteraction({ location: 'all' }), { scrape });
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every((o) => o.sessionID === '20260714' && !o.refreshID));
+  t.mock.timers.tick(1000);
+  await handleScrapeCommand(createInteraction({ location: 'boise', make: 'honda' }), { scrape });
+  assert.equal(calls.at(-1).sessionID, '20260715');
+  assert.equal(calls.at(-1).shouldMarkInactive, false);
+});

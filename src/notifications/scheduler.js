@@ -14,18 +14,14 @@ const { formatScrapeLogValue } = require('../scraping/scrapeLogging');
 const { withScrapeLock } = require('../scraping/scrapeLock');
 const { scrapeWithHttp } = require('../scraping/httpInventoryScrape');
 const { summarizeError } = require('../utils/errorSummary');
-const { getSchedulerContext } = require('./schedulerTime');
+const {
+  DEFAULT_SCHEDULER_TIMEZONE, getSchedulerContext, resolveSchedulerTimezone,
+} = require('./schedulerTime');
 
-const DEFAULT_SCHEDULER_TIMEZONE = 'Etc/GMT+7';
 const SCRAPE_DUE_MINUTE = 5 * 60;
 const NOTIFICATION_DUE_MINUTE = 5 * 60 + 45;
 
 let scheduledTasksStarted = false;
-
-function resolveSchedulerTimezone(env = process.env) {
-  const configured = String(env.SCHEDULER_TIMEZONE || '').trim();
-  return configured || DEFAULT_SCHEDULER_TIMEZONE;
-}
 
 function wait(delayMs) {
   return new Promise((resolve) => setTimeout(resolve, delayMs));

@@ -78,3 +78,38 @@ test('separate incomplete attempts cannot combine to cover a missing yard', asyn
   assert.equal(status, 'completed');
   assert.equal(fixture.posts.length, 1);
 });
+
+test('manual observations preserve evening arrivals and cannot replace the next scheduled refresh', async (t) => {
+  const fixture = await createScheduledFixture(t);
+  const { getSessionID } = require('../src/utils/sessionId');
+  const timezone = 'Etc/GMT+7';
+  const evening = getSessionID(new Date('2026-12-15T01:00:00Z'), timezone);
+  const morning = getSessionID(new Date('2026-12-15T07:01:00Z'), timezone);
+  for (const { id } of YARDS) {
+    const observe = (day) => fixture.inventory.insertOrUpdateVehicle(id, 'HONDA', 'CIVIC', 2005, 1, '', day);
+    await observe('20261214');
+    assert.equal((await observe(evening)).status, 'NEW');
+  }
+  assert.equal((await fixture.query(...arrivals)).length, YARDS.length);
+  assert.equal(await fixture.ready({ sessionID }), false);
+  for (const { id } of YARDS) {
+    await fixture.inventory.insertOrUpdateVehicle(id, 'HONDA', 'CIVIC', 2005, 1, '', morning);
+    await fixture.inventory.markInactiveVehicles(morning, { yardIds: [id] });
+  }
+  assert.equal(await fixture.ready({ sessionID }), false);
+  const recover = (clock) => fixture.scheduler.recoverDueScheduledJobs({
+    now: new Date(`2026-12-15T${clock}:00Z`), timezone, retries: 0,
+  });
+  fixture.rows = [1, 2];
+  assert.equal((await recover('11:59')).status, 'not-due');
+  assert.equal(fixture.calls.length, 0);
+  assert.equal((await recover('12:00')).status, 'inventory-ready');
+  assert.equal(fixture.calls.length, 2);
+  assert.equal(await fixture.ready({ sessionID }), true);
+  assert.equal(fixture.posts.length, 0);
+  await fixture.restart();
+  assert.equal((await recover('12:45')).summary.newVehicleCount, YARDS.length);
+  assert.equal(fixture.calls.length, 2);
+  assert.equal(fixture.posts.length, 1);
+  assert.deepEqual((await fixture.query(...arrivals)).map((r) => r.row_number), YARDS.map(() => 2));
+});
