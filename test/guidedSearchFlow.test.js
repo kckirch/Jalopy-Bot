@@ -92,7 +92,7 @@ test('family expansion is offered with results and saved as an explicit make-sco
   const available = await click(search, 'next');
   assert.match(available.updates[0].embeds[0].data.description, /328I/);
   assert.match(available.updates[0].embeds[0].data.description, /M3/);
-  assert.match(expanded.updates[0].content, /2006-2011.*Boise.*All available.*not just spelling variants/i);
+  assert.match(expanded.updates[0].content, /2006-2011.*Boise.*All available.*related models.*parts compatibility/i);
   await click(search, 'save');
   const rows = await searches.getSavedSearches('guided-user');
   assert.deepEqual(rows.find(({ id }) => id === legacyId), legacyBefore);
@@ -156,10 +156,11 @@ test('relaxing location or year changes only the selected filter and does not ed
   await click(search, 'save');
   const before = await searches.getSavedSearches('guided-user');
   const widerYear = await click(search, 'any-year');
-  assert.match(widerYear.updates[0].content, /^BMW 328I · .*Boise.* · New arrivals$/i);
+  assert.equal(widerYear.updates[0].embeds[0].data.title, 'BMW 328I');
+  assert.equal(widerYear.updates[0].content, 'Boise · New arrivals');
   const widerLocation = await click(search, 'all-locations');
   assert.equal(widerLocation.updates[0].embeds[0].data.title, 'BMW 328I');
-  assert.equal(widerLocation.updates[0].content, 'BMW 328I · All · New arrivals');
+  assert.equal(widerLocation.updates[0].content, 'All · New arrivals');
   assert.deepEqual(await searches.getSavedSearches('guided-user'), before);
 });
 
@@ -198,4 +199,54 @@ test('suggestion failures leave zero-result search controls available without ex
   assert.deepEqual(state.suggestedModels, []);
   assert(state.groups.length > 0);
   assert.doesNotMatch(output, /private database details/);
+});
+
+function checkScope(payload, label, note) {
+  const card = payload.embeds[0];
+  const { title, description } = card.toJSON?.() ?? card;
+  const headline = [payload.content, title].join(' ');
+  assert.equal(headline.split(label).length - 1, 1, headline);
+  const message = headline + ' ' + description;
+  assert.doesNotMatch(message, /FAMILY:|EXACT:|; EXCEPT:/i);
+  if (note) assert.match(message, note);
+  else assert.doesNotMatch(message, /related models|parts compatibility/i);
+}
+
+test('the displayed scope follows the same five listings through search, save and reopen', async () => {
+  await run('DELETE FROM vehicles');
+  const names = ['3 SERIES', '328I', '328I XDRIVE', '330CI', 'M3'];
+  for (const [index, name] of names.entries()) {
+    await run('INSERT INTO vehicles (id, yard_id, yard_name, vehicle_make, vehicle_model, vehicle_year, vehicle_status, first_seen, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [index + 1, 1020, 'Boise', 'BMW', name, 2008, index ? 'ACTIVE' : 'NEW', '2026-09-09', '2026-09-10']);
+  }
+  for (const [model, ids, label, note] of [
+    ['FAMILY: 3 SERIES ; EXCEPT: 330CI', [1, 2, 3, 5], 'BMW 3 Series family', /330CI/],
+    ['3 SERIES', [1, 2, 3, 4, 5], 'BMW 3 Series', /related models/],
+    ['EXACT: 3 SERIES', [1], 'BMW 3 Series only'],
+    ['M3', [5], 'BMW M3'],
+  ]) {
+    const expectScope = payload => checkScope(payload, label, note);
+    const search = await start({ make: 'BMW', model, year: '2008' });
+    const first = search.replies[0];
+    expectScope(first);
+    assert.match(first.content, /2008.*Boise.*All available/);
+    if (ids.length > 1) expectScope((await click(search, 'next')).updates[0]);
+    const saved = await click(search, 'save');
+    expectScope(saved.replies[0]);
+    const row = (await searches.getSavedSearches('guided-user')).find(item => item.model === model);
+    assert.deepEqual([row.make, row.year_range, row.yard_id, row.status], ['BMW', '2008', '1020', 'ACTIVE']);
+    const matches = await queries.queryVehicles(row.yard_id, row.make, row.model, row.year_range, row.status);
+    assert.deepEqual(matches.map(item => item.id).sort((a, b) => a - b), ids);
+    const session = new SavedSearchSession([row]);
+    expectScope(session.buildSavedViewPayload());
+    session.activateResults(0, matches, []);
+    expectScope(session.buildResultsViewPayload());
+    if (ids.length > 1) {
+      session.moveResultsPage(1);
+      expectScope(session.buildResultsViewPayload());
+    }
+    session.activateResults(0, [], []);
+    expectScope(session.buildResultsViewPayload());
+    expectScope((await start({ make: 'BMW', model, year: '2099' })).replies[0]);
+  }
 });

@@ -8,9 +8,8 @@ const {
 const { buildSearchResultsEmbed } = require('./vehicleSearchResults');
 const { alertLabel } = require('../../utils/alertLabel');
 const { inventoryWebsiteUrl } = require('./inventoryWebsite');
-const { describeSearchGroup } = require('../../database/vehicleSearchGroups');
+const { describeSearchGroup, getSearchGroup } = require('../../database/vehicleSearchGroups');
 const { SEARCH_LOCATION_CHOICES } = require('../locationChoices');
-const { getSearchGroup } = require('../../database/vehicleSearchGroups');
 const { normalizeModelForLooseComparison } = require('../../database/vehicleSearchNormalization');
 
 function buildSearchPage(searchState, criteria) {
@@ -38,7 +37,7 @@ function buildSearchPage(searchState, criteria) {
       : searchState.suggestedModels?.length ? 'Did you mean another model? Choose a suggestion below, or edit your search.'
         : 'No vehicles match these filters right now. Check the spelling or try another location.';
     embed.setTitle(alertLabel(criteria.make, criteria.model, criteria.yearRange).slice(0, 256))
-      .setDescription([hint, describeSearchGroup(criteria.make, criteria.model)].filter(Boolean).join('\n\n'));
+      .setDescription([hint, describeSearchGroup(criteria.make, criteria.model, { full: true })].filter(Boolean).join('\n\n'));
   }
   if (searchState.groups?.some((group) => group.aliases?.includes(normalizeModelForLooseComparison(criteria.model)))) {
     embed.setDescription(`${embed.data.description}\n\nChoose the generation preset below to apply its model/year filters. The chassis itself is not verified.`);
@@ -135,7 +134,7 @@ function buildSearchComponents(searchState, criteria) {
 function buildSearchViewPayload(searchState, criteria) {
   return {
     content: searchState.validationError ? '' : [
-      alertLabel(criteria.make, criteria.model, criteria.yearRange),
+      searchState.vehicles.length ? alertLabel(criteria.make, criteria.model, criteria.yearRange) : '',
       SEARCH_LOCATION_CHOICES.find(c => c.value === searchState.location)?.name || searchState.location,
       { NEW: 'New arrivals', ACTIVE: 'All available', INACTIVE: 'Inactive vehicles' }[criteria.status],
       searchState.vehicles.length ? describeSearchGroup(criteria.make, criteria.model) : '',
