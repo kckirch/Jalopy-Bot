@@ -170,6 +170,41 @@ test('insertOrUpdateVehicle updates existing vehicle and moves status to ACTIVE 
   });
 });
 
+test('the indexed lookup reactivates the same row and leaves duplicate history for reconciliation', async () => {
+  const key = [1020, 'BMW', '328I', 2005, 7];
+  const first = await insertOrUpdateVehicle(...key, '', '20251201');
+  await run(db, "UPDATE vehicles SET vehicle_status = 'INACTIVE' WHERE id = ?", [first.id]);
+  const duplicate = await run(db, `INSERT INTO vehicles
+    (yard_id, vehicle_make, vehicle_model, vehicle_year, row_number, vehicle_status, session_id)
+    VALUES (?, ?, ?, ?, ?, 'ACTIVE', '20260101')`, key);
+
+  let lookup;
+  const original = db.get;
+  await withDbMethodOverrides({
+    get(sql, params, callback) {
+      lookup = sql;
+      return original.call(this, sql, params, callback);
+    },
+  }, async () => {
+    const result = await insertOrUpdateVehicle(...key, '', '20260102');
+    assert.deepEqual(result, { action: 'updated', id: first.id, status: 'ACTIVE' });
+  });
+  const plan = await get(db, 'EXPLAIN QUERY PLAN ' + lookup, key);
+  assert.match(plan.detail, /SEARCH vehicles USING INDEX idx_vehicles_lookup/);
+  const current = await get(db, lookup, key);
+  assert.deepEqual(current, {
+    id: first.id, vehicle_status: 'ACTIVE', session_id: '20260102', discovery_session_id: '20251201',
+  });
+  const other = [...key.slice(0, 4), 8];
+  assert.equal(await get(db, lookup, other), undefined);
+  const arrival = await insertOrUpdateVehicle(...other, '', '20260102');
+  assert.equal(arrival.action, 'inserted');
+  assert.equal(await markInactiveVehicles('20260102', { yardIds: [1020] }), 1);
+  assert.deepEqual(await get(db, lookup, key), current);
+  const history = await get(db, 'SELECT vehicle_status, session_id FROM vehicles WHERE id = ?', [duplicate.lastID]);
+  assert.deepEqual(history, { vehicle_status: 'INACTIVE', session_id: '20260101' });
+});
+
 test('insertOrUpdateVehicle keeps an existing first-seen session NEW', async () => {
   const inserted = await run(
     db,

@@ -44,6 +44,12 @@ const CREATE_VEHICLES_TABLE_SQL = `
   );
 `;
 
+// Historical rows can share a lookup key. Keep this index non-unique.
+const CREATE_VEHICLE_LOOKUP_INDEX_SQL = `
+  CREATE INDEX IF NOT EXISTS idx_vehicles_lookup
+  ON vehicles (yard_id, vehicle_make, vehicle_model, vehicle_year, row_number);
+`;
+
 const CREATE_INVENTORY_REFRESHES_SQL = `
   CREATE TABLE IF NOT EXISTS inventory_refreshes (
     session_id TEXT NOT NULL,
@@ -166,6 +172,7 @@ async function setupDatabase() {
       { name: 'refresh_id', definition: 'TEXT' },
       { name: 'discovery_session_id', definition: 'TEXT' },
     ]);
+    await runSQL(CREATE_VEHICLE_LOOKUP_INDEX_SQL);
     await runSQL(CREATE_INVENTORY_REFRESHES_SQL);
   } catch (error) {
     console.error('Database setup failed:', summarizeError(error));
