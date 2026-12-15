@@ -68,11 +68,17 @@ for public API consumers.
 
     Keep the production database outside the Git checkout and set `VEHICLE_DB_PATH` to its absolute path. See [`.env.example`](.env.example) for every supported option.
 
-    `SCHEDULER_TIMEZONE` defaults to `Etc/GMT+7` (fixed MST). Daily jobs run at `05:00` (scrape) and `05:45` (saved-search notifications) in that timezone. Manual scrapes follow the same local calendar and cannot complete the scheduled batch, even when every yard is selected. Startup and hourly `:30` recovery checks catch up missed work. New arrivals remain `NEW` on retries of their discovery session and become `ACTIVE` when observed in a different session; UTC timestamp rollover does not make an overnight catch-up arrival new again. A refresh is ready only after the same scheduled attempt reconciles all configured yards. Recovery retries incomplete attempts. Daily new-arrival notifications use only rows observed during that completed refresh. Startup adds a nullable `attempt_id` to `scheduled_job_runs` and preserves previous results. Each claim gets its own identifier. After 30 minutes another worker can reclaim a running job. Only the current claim may start a message or finish the job. The ledger prevents a completed session from being delivered twice, while deterministic Discord embed footers make a partially delivered daily channel post safe to retry. Successful zero-result days publish a heartbeat to the configured channel.
+    `SCHEDULER_TIMEZONE` defaults to `Etc/GMT+7` (fixed MST). Scrapes run at
+    `05:00` and notifications at `05:45`. Startup and hourly checks at `:30`
+    recover missed work. Manual scrapes use the same local calendar, even after
+    midnight UTC. Only scheduled scrapes can mark a refresh complete.
 
-    **Delivery recovery.** Startup creates `notification_deliveries`. The row for a local date and saved search tracks consecutive confirmed Discord messages. Search ID zero is the channel digest. Retries resume from the next part after a definite rejection. An already completed delivery is skipped. The table stores a content hash and counts without message bodies or recipients.
-
-    An interrupted or ambiguous send leaves `state = 'unresolved'`. Recovery leaves it untouched. Stop scheduled workers before review. In the affected destination, verify the next part after `confirmed_parts` against the message history. If received, increment `confirmed_parts` by one and set `state` to `sent` when it equals `total_parts`, otherwise `ready`. If definitely rejected, keep the count and set `state` to `ready`. Limit the change to the verified session and search in a transaction. If the outcome cannot be verified, leave it unresolved. A changed multipart result also needs review before continuing. Restart the worker and use normal same-day recovery. Keep recipient details out of issue reports.
+    Notifications wait for one attempt to reconcile every configured yard.
+    The digest and new-arrival alerts include only vehicles seen in that
+    refresh. New arrivals stay `NEW` during same-day retries and become `ACTIVE`
+    when seen on another local day. A successful refresh with no arrivals
+    still posts a heartbeat. See [Delivery recovery](#delivery-recovery) for
+    retries, upgrades and uncertain outcomes.
 
 4. Register slash commands (run on deploys or when command definitions change):
     ```bash
@@ -214,7 +220,7 @@ The database contains the following tables:
   - `last_updated`: Date when the vehicle data was last updated.
   - `notes`: Additional notes about the vehicle.
   - `session_id`: Scrape session that most recently observed the vehicle.
-  - `refresh_id`: Scheduled attempt that last observed the vehicle. Startup adds this nullable column and the `inventory_refreshes` completion table. The first recovery after upgrade verifies inventory with a fresh scrape.
+  - `refresh_id`: Scheduled attempt that last observed the vehicle.
 
 - **saved_searches**:
   - `id`: Unique identifier for the saved search.
@@ -234,9 +240,39 @@ The database contains the following tables:
   - `priority`: Optional search priority.
   - `notes`: Additional notes about the search.
 
+- **inventory_refreshes** records the scheduled attempt that reconciled each yard for a local day.
+- **scheduled_job_runs** tracks the current claim and final summary for each job and day.
+- **notification_deliveries** stores a content hash, part counts and delivery state for each day and saved search. Search ID zero identifies the daily channel digest. No message bodies or recipients are stored in this table.
+
 The runtime database is private and must live outside the Git checkout. Public
 API downloads are generated from a separate snapshot containing only the
 `vehicles` table.
+
+### Delivery recovery
+
+At startup the bot adds the `inventory_refreshes` and `notification_deliveries`
+tables and nullable `vehicles.refresh_id` and `scheduled_job_runs.attempt_id`
+columns. Existing job results are preserved. The first recovery after upgrade
+checks inventory with a fresh scrape.
+
+After 30 minutes another worker can reclaim a running job. Only the current
+claim can reserve a message part or finish the job. Recovery skips completed
+deliveries and resumes a rejected multipart message at the first unconfirmed
+part. The channel digest also checks recent Discord footers.
+
+**If a send has an uncertain outcome**, the receipt stays `unresolved`.
+Automatic recovery will not resend it. Stop the workers and compare the
+destination’s message history with the next part after `confirmed_parts`.
+
+- If the part arrived, increment `confirmed_parts` by one. Set `state` to
+  `sent` when the count reaches `total_parts`, otherwise set it to `ready`.
+- If delivery definitely failed, keep the count and set `state` to `ready`.
+- If the outcome remains uncertain, leave the receipt unchanged. A changed
+  multipart result also requires review before proceeding.
+
+Apply any correction in a transaction scoped to the verified session and
+search. Restart the worker for normal same-day recovery. Keep recipient
+details out of issue reports.
 
 ## Development
 
