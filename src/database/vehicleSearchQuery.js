@@ -43,7 +43,7 @@ function candidateFilter(tokens) {
   return { condition: `(${terms.join(' OR ')})`, params: patterns };
 }
 
-function buildVehicleQuery(yardId, make, model, yearInput, status) {
+function buildVehicleQuery(yardId, make, model, yearInput, status, sessionID) {
   make = String(make || 'ANY').trim().toUpperCase();
   model = String(model || 'ANY').trim().toUpperCase();
   const group = getSearchGroup(make, model);
@@ -81,7 +81,16 @@ function buildVehicleQuery(yardId, make, model, yearInput, status) {
     conditions.push(`(${yearData.conditions})`);
     params.push(...yearData.params);
   }
-  const sql = `SELECT * FROM vehicles WHERE ${conditions.join(' AND ')}`;
+  if (sessionID) {
+    conditions.push(`session_id = ? AND EXISTS (
+      SELECT 1 FROM inventory_refreshes r
+      WHERE r.session_id = vehicles.session_id AND r.yard_id = vehicles.yard_id
+        AND r.refresh_id = vehicles.refresh_id
+    )`);
+    params.push(sessionID);
+  }
+  // Keep search and preview order independent of the index chosen by SQLite.
+  const sql = `SELECT * FROM vehicles WHERE ${conditions.join(' AND ')} ORDER BY id`;
   return { sql, params, group, selection };
 }
 

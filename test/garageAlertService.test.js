@@ -106,6 +106,17 @@ test('preview uses the bot inventory filters but does not write alerts or return
   assert.deepEqual((await request(owner))[1].alerts, []);
 });
 
+test('preview keeps the first eight matches in listing order with the lookup index', async (t) => {
+  const { db, request } = await fixture(t);
+  db.exec('CREATE INDEX idx_vehicles_lookup ON vehicles (yard_id, vehicle_make, vehicle_model, vehicle_year, row_number)');
+  const add = db.prepare("INSERT INTO vehicles VALUES (?, 1021, 2007, 'BMW', 'X5', ?, 'NEW', '')");
+  for (let id = 1; id <= 10; id++) add.run(id, 20 - id);
+  const [status, preview] = await request(owner, { action: 'preview', ...base });
+  assert.equal(status, 200);
+  assert.equal(preview.count, 10);
+  assert.deepEqual(preview.matches.map((row) => row.row), [19, 18, 17, 16, 15, 14, 13, 12]);
+});
+
 test('owner creation returns the same ID Discord reads; Discord changes are visible on reload', async (t) => {
   const { db, request } = await fixture(t);
   assert.deepEqual((await request(owner))[1].capabilities, { ownerManage: true });
