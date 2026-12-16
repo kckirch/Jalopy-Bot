@@ -80,7 +80,7 @@ function createYardPhotoBetaStore(db, owner) {
   return {
     get,
     list: () => db.prepare('SELECT * FROM yard_photo_requests ORDER BY rowid DESC LIMIT 100').all().map(decorate),
-    create: (listing, client) => atomic(db, () => createRequest(db, listing, client, get)),
+    create: (listing, client, { contribution = false } = {}) => atomic(db, () => createRequest(db, listing, client, get, contribution)),
     allocate: (id, client) => atomic(db, () => allocatePhoto(db, id, client)),
     release: (requestId, id, client) => atomic(db, () => releasePhoto(db, requestId, id, client)),
     commit: (id, photoId, upload, client) => atomic(db, () => commitPhoto(db, id, photoId, upload, client, get)),
@@ -119,11 +119,19 @@ function atomic(db, operation) {
   }
 }
 
-function createRequest(db, listing, client, get) {
+function createRequest(db, listing, client, get, contribution) {
   const { vehicleId, yardId, firstSeen } = listing;
   const existing = db.prepare(`SELECT id FROM yard_photo_requests
     WHERE vehicle_id = ? AND yard_id = ? AND first_seen = ?`).get(vehicleId, yardId, firstSeen);
-  if (existing) return { created: false, request: get(existing.id) };
+  if (existing) {
+    const request = get(existing.id);
+    if (!contribution && request.status === 'requested') {
+      // An ordinary request can later ask for help on an unused upload-only
+      // listing. Existing requested deliveries remain idempotent.
+      db.prepare("INSERT OR IGNORE INTO yard_photo_notifications(request_id,event,outcome) VALUES (?,'requested','pending')").run(existing.id);
+    }
+    return { created: false, request };
+  }
 
   const now = new Date();
   const oneDayAgo = new Date(now.getTime() - 86_400_000).toISOString();
@@ -135,6 +143,9 @@ function createRequest(db, listing, client, get) {
   db.prepare(`INSERT INTO yard_photo_requests
     (id, vehicle_id, yard_id, first_seen, listing, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
     .run(id, vehicleId, yardId, firstSeen, JSON.stringify(listing), now.toISOString());
+  // The request trigger fires on every INSERT; remove its pending row in
+  // this same transaction so no polling worker can observe or deliver it.
+  if (contribution) db.prepare("DELETE FROM yard_photo_notifications WHERE request_id=? AND event='requested' AND outcome='pending'").run(id);
   if (client) db.prepare('INSERT INTO yard_photo_request_budget VALUES (?, ?, ?)').run(id, client, now.getTime());
   return { created: true, request: get(id) };
 }
