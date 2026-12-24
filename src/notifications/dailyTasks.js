@@ -85,8 +85,13 @@ async function notifyNewVehicles({ sessionID = getSessionID(), tracker } = {}) {
   const channelId = getNewVehiclesChannelId();
   const newVehicles = await queryVehicles('ALL', 'ANY', 'ANY', 'ANY', 'NEW', sessionID);
   const embeds = buildDailyVehicleEmbeds(newVehicles, sessionID);
+  const count = newVehicles.length;
+  const headline = count === 0
+    ? 'Jalopy daily inventory update: No new vehicles today.'
+    : `Jalopy daily inventory update: ${count} new vehicle${count === 1 ? '' : 's'} found.`;
   const delivery = await sendChannelNotification(client, channelId, embeds, {
     tracker,
+    headline,
     dedupeFooterPrefix: getDailyNotificationFooterPrefix(sessionID),
     websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW',
   });

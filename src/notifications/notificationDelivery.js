@@ -42,7 +42,7 @@ function messageChunks(embeds) {
   return chunks;
 }
 
-async function sendEmbedChunks(target, embeds, { headline, controls, tracker, searchId, sentFooters }) {
+async function sendEmbedChunks(target, embeds, { headline, repeatHeadline, controls, tracker, searchId, sentFooters }) {
   const chunks = messageChunks(embeds);
   let embedsSent = 0;
   let messagesSent = 0;
@@ -50,7 +50,10 @@ async function sendEmbedChunks(target, embeds, { headline, controls, tracker, se
     const pending = chunks[part].filter((embed) => !sentFooters?.has(getEmbedFooterText(embed)));
     if (!pending.length) return;
     const last = part === chunks.length - 1 && pending.includes(embeds.at(-1));
-    await sendEmbedChunk(target, pending, part === 0 && headline, last && controls);
+    const content = repeatHeadline && headline && chunks.length > 1
+      ? `${headline} (Part ${part + 1} of ${chunks.length})`
+      : (repeatHeadline || part === 0) && headline;
+    await sendEmbedChunk(target, pending, content, last && controls);
     embedsSent += pending.length;
     messagesSent += 1;
   }
@@ -138,7 +141,7 @@ async function sendChannelNotification(client, channelId, embeds, options = {}) 
   const controls = options.websiteUrl
     ? { type: 1, components: [websiteButton(options.websiteUrl)] } : undefined;
   // Saved searches use positive SQLite IDs. Zero identifies the daily channel digest.
-  return sendEmbedChunks(channel, embeds, { controls, sentFooters, tracker: options.tracker, searchId: 0 });
+  return sendEmbedChunks(channel, embeds, { headline: options.headline, repeatHeadline: true, controls, sentFooters, tracker: options.tracker, searchId: 0 });
 }
 
 module.exports = {
