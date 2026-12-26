@@ -41,15 +41,12 @@
     "node": "^22.13.0 || >=24.0.0 <25"
   },
   "overrides": {
-    "tar": "8.1.1",
-    "cheerio-select@2.1.0": {
-      "css-what": "8.1.0"
-    }
+    "tar": "8.1.1"
   },
   "dependencies": {
-    "cheerio": "^1.1.2",
     "discord.js": "^14.27.0",
     "node-cron": "^4.6.0",
+    "parse5": "8.1.1",
     "sqlite3": "^6.0.1"
   },
   "devDependencies": {

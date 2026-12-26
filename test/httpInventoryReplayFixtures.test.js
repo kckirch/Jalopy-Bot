@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const cheerio = require('cheerio');
+const { parseInventoryHtml: parseHtml } = require('../src/scraping/httpInventoryParser');
 
 const repoRoot = path.resolve(__dirname, '..');
 const fixtureRoot = path.join(repoRoot, 'test/fixtures/http-replay');
@@ -135,8 +135,8 @@ test('fixture replay client preserves family fallbacks and rejects unknown route
 
 test('fixture replay parser preserves duplicate CAMRY rows from real HTML', () => {
   const html = readFixtureText('boise_toyota_camry.html');
-  const $ = cheerio.load(html);
-  const rows = extractResultRows($);
+  const document = parseHtml(html);
+  const rows = extractResultRows(document);
 
   assert.equal(rows.length, 19);
   const duplicateRows = rows.filter(
@@ -164,7 +164,7 @@ test('fixture replay ANY/ANY scrape follows dynamic endpoints and upserts expect
       shouldMarkInactive: true,
     },
     {
-      cheerio,
+      parseHtml,
       fetch: createFixtureReplayFetch(),
       insertOrUpdateVehicle: async (...args) => {
         upserts.push(args);
@@ -207,7 +207,7 @@ test('fixture replay multi-yard scrape uses dropdown yard options and scopes rec
       shouldMarkInactive: true,
     },
     {
-      cheerio,
+      parseHtml,
       fetch: createFixtureReplayFetch(),
       insertOrUpdateVehicle: async (...args) => {
         upserts.push(args);

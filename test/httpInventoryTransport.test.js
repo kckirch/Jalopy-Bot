@@ -1,3 +1,4 @@
+const { parseInventoryHtml } = require('../src/scraping/httpInventoryParser');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -17,19 +18,19 @@ function response(status, body, cookies = []) {
 test('HTTP transport defaults to the installed parser and native fetch', () => {
   const state = createHttpClientState();
 
-  assert.equal(state.cheerio, require('cheerio'));
+  assert.equal(state.parseHtml, parseInventoryHtml);
   assert.equal(state.fetch, globalThis.fetch);
-  assert.equal(state.cheerio.load('<p>inventory</p>')('p').text(), 'inventory');
+  assert.equal(state.parseHtml('<p>inventory</p>').nodeName, '#document');
   assert.equal(state.cookieHeader, '');
 });
 
 test('HTTP transport uses an injected native fetch', () => {
   const fetch = async () => response(200, '');
-  const cheerio = { load() {} };
-  const state = createHttpClientState({ fetch, cheerio });
+  const parseHtml = () => ({});
+  const state = createHttpClientState({ fetch, parseHtml });
 
   assert.equal(state.fetch, fetch);
-  assert.equal(state.cheerio, cheerio);
+  assert.equal(state.parseHtml, parseHtml);
   assert.equal(state.cookieHeader, '');
 });
 

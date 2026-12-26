@@ -1,3 +1,5 @@
+const { parseInventoryHtml } = require('./httpInventoryParser');
+
 const DEFAULT_HEADERS = Object.freeze({
   'User-Agent':
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -34,7 +36,7 @@ function mergeCookieHeaders(existingCookieHeader, setCookieHeaders) {
 
 function createHttpClientState(dependencies = {}) {
   return {
-    cheerio: dependencies.cheerio || require('cheerio'),
+    parseHtml: dependencies.parseHtml || parseInventoryHtml,
     fetch: dependencies.fetch || globalThis.fetch,
     cookieHeader: '',
   };

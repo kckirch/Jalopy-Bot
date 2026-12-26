@@ -96,7 +96,7 @@ test('delivery splits messages after ten embeds', async () => {
     },
     '111111111111111111',
     Array.from({ length: 11 }, (_value, index) => ({ index })),
-    { websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW' }
+    { websiteUrl: 'https://www.jalopybot.com/inventory?status=NEW', headline: 'Jalopy daily inventory update: 26 new vehicles found.' }
   );
 
   assert.deepEqual(
@@ -104,6 +104,9 @@ test('delivery splits messages after ten embeds', async () => {
     [10, 1]
   );
   assert.equal(sends[0].components, undefined);
+  assert.equal(sends[0].content, 'Jalopy daily inventory update: 26 new vehicles found. (Part 1 of 2)');
+  assert.equal(sends[1].content, 'Jalopy daily inventory update: 26 new vehicles found. (Part 2 of 2)');
+  assert.deepEqual(sends[1].allowedMentions, { parse: [] });
   assert.equal(sends[1].components[0].components[0].label, 'View on website');
 });
 

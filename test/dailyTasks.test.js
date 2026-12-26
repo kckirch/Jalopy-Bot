@@ -108,7 +108,7 @@ function assertDailySavedSearchNotifications(scenario, consoleCalls) {
 
   const dmEmbed = dmSends[0].payload.embeds[0].toJSON();
   assert.equal(dmSends[0].payload.content, 'Alert match: TOYOTA CAMRY');
-  assert.equal(channelSends[0].payload.content, undefined);
+  assert.equal(channelSends[0].payload.content, 'Jalopy daily inventory update: 1 new vehicle found.');
   assert.equal(dmSends[0].payload.components[0].components[1].url, 'https://www.jalopybot.com/inventory?yard=BOISE&make=TOYOTA&model=CAMRY');
   assert.equal(channelSends[0].payload.components[0].components[0].url, 'https://www.jalopybot.com/inventory?status=NEW');
   const channelEmbed = channelSends[0].payload.embeds[0].toJSON();
@@ -195,6 +195,7 @@ test('notifyNewVehicles creates a new embed after every 25 vehicle fields', asyn
 
   const embeds = channelSends.flatMap((payload) => payload.embeds);
   assert.equal(embeds.length, 2);
+  assert.ok(channelSends.every(payload => payload.content.startsWith('Jalopy daily inventory update: 26 new vehicles found.')));
   assert.equal(embeds[0].data.description.match(/^• /gm).length, 25);
   assert.equal(embeds[1].data.description.match(/^• /gm).length, 1);
 });
@@ -343,6 +344,7 @@ test('processDailySavedSearches does not send DMs when no active matches exist',
 
   assert.equal(dmSends.length, 0);
   assert.equal(channelSends.length, 1);
+  assert.equal(channelSends[0].payload.content, 'Jalopy daily inventory update: No new vehicles today.');
   assert.equal(
     channelSends[0].payload.embeds[0].toJSON().title,
     'Daily Inventory Update'

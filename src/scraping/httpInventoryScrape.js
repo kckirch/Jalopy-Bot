@@ -43,7 +43,7 @@ async function scrapeMakeModelHttp(
   );
   context.formMeta = result.formMeta;
 
-  const rows = extractResultRows(result.$);
+  const rows = extractResultRows(result.document);
   for (const vehicle of rows) {
     await context.upsertVehicle(
       yardId,
@@ -113,7 +113,7 @@ async function scrapeAllMakes(
   }
 
   if (makeValues.length === 0) {
-    makeValues = extractOptionValues(basePage.$, '#car-make');
+    makeValues = extractOptionValues(basePage.document, 'car-make');
   }
 
   let totalRows = 0;
@@ -192,7 +192,7 @@ function resolveYardIdsToScrape(options, initialPage) {
   if (options.yardId) {
     return [options.yardId];
   }
-  return extractOptionValues(initialPage.$, '#yard-id');
+  return extractOptionValues(initialPage.document, 'yard-id');
 }
 
 async function scrapeWithHttp(options, dependencies = {}) {
