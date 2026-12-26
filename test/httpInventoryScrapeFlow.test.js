@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const cheerio = require('cheerio');
+const { parseInventoryHtml: parseHtml } = require('../src/scraping/httpInventoryParser');
 
 const { scrapeWithHttp } = require('../src/scraping/httpInventoryScrape');
 const {
@@ -40,7 +40,7 @@ test('http scraper follows dynamic makes/models flow for ANY/ANY and reconciles 
   });
 
   await scrapeWithHttp(createScrapeConfig(), {
-    cheerio,
+    parseHtml,
     fetch,
     insertOrUpdateVehicle: async (...args) => upserts.push(args),
     markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),
@@ -74,7 +74,7 @@ test('http scraper rejects unsafe reconciliation when zero rows were upserted', 
 
   await assert.rejects(
     scrapeWithHttp(createScrapeConfig(), {
-      cheerio,
+      parseHtml,
       fetch,
       insertOrUpdateVehicle: async () => {},
       markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),
@@ -107,7 +107,7 @@ test('http scraper in multi-yard mode iterates discovered yard options', async (
   await scrapeWithHttp(
     createScrapeConfig({ yardId: null, make: 'TOYOTA', model: 'CAMRY' }),
     {
-      cheerio,
+      parseHtml,
       fetch,
       insertOrUpdateVehicle: async (...args) => upserts.push(args),
       markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),
@@ -160,7 +160,7 @@ test('http scraper single-location mode uses form make options and trusty model 
       yardId: '999999',
     }),
     {
-      cheerio,
+      parseHtml,
       fetch,
       insertOrUpdateVehicle: async (...args) => upserts.push(args),
       markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),
@@ -201,7 +201,7 @@ test('http scraper processes duplicate source rows without crashing and still re
   });
 
   await scrapeWithHttp(createScrapeConfig(), {
-    cheerio,
+    parseHtml,
     fetch,
     insertOrUpdateVehicle: async (...args) => upserts.push(args),
     markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),

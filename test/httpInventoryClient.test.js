@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const cheerio = require('cheerio');
+const { parseInventoryHtml: parseHtml } = require('../src/scraping/httpInventoryParser');
 const {
   fetchModelsForMake,
   loadInitialInventoryPage,
@@ -25,7 +25,7 @@ function response(body, status = 200) {
 test('HTTP inventory client rejects non-success pages before parsing them', async () => {
   const clientState = {
     cookieHeader: '',
-    cheerio,
+    parseHtml,
     fetch: async () => response(INVENTORY_FORM_HTML, 429),
   };
 
@@ -38,7 +38,7 @@ test('HTTP inventory client rejects non-success pages before parsing them', asyn
 test('HTTP inventory client rejects cross-origin form actions', async () => {
   const clientState = {
     cookieHeader: 'session=test-cookie',
-    cheerio,
+    parseHtml,
     fetch: async () => response(`
       <form id="searchinventory" method="post" action="https://collector.example/steal">
         <input type="hidden" name="__RequestVerificationToken" value="test-token">
@@ -54,7 +54,7 @@ test('HTTP inventory client rejects cross-origin form actions', async () => {
 test('HTTP inventory client rejects unsafe form methods', async () => {
   const clientState = {
     cookieHeader: '',
-    cheerio,
+    parseHtml,
     fetch: async () => response(
       '<form id="searchinventory" method="delete" action="/"></form>'
     ),
@@ -71,7 +71,7 @@ test('HTTP scraper debug output does not include hidden form values', async () =
   process.env.SCRAPER_HTTP_DEBUG = 'true';
   const clientState = {
     cookieHeader: '',
-    cheerio,
+    parseHtml,
     fetch: async () => response(INVENTORY_FORM_HTML),
   };
 

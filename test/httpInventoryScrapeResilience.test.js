@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const cheerio = require('cheerio');
+const { parseInventoryHtml: parseHtml } = require('../src/scraping/httpInventoryParser');
 
 const { scrapeWithHttp } = require('../src/scraping/httpInventoryScrape');
 const { captureConsole, joinedConsoleText } = require('../test-support/consoleCapture');
@@ -24,7 +24,7 @@ test('http scraper does not log inactive reconciliation error details', async ()
   const consoleCalls = await captureConsole(async () => {
     await assert.rejects(
       scrapeWithHttp(createScrapeConfig({ make: 'TOYOTA', model: 'CAMRY' }), {
-        cheerio,
+        parseHtml,
         fetch,
         insertOrUpdateVehicle: async () => {},
         markInactiveVehicles: async () => {
@@ -70,7 +70,7 @@ test('http scraper falls back to make options from HTML when GetMakes endpoint f
   });
 
   await scrapeWithHttp(createScrapeConfig({ shouldMarkInactive: false }), {
-    cheerio,
+    parseHtml,
     fetch,
     insertOrUpdateVehicle: async (...args) => upserts.push(args),
     markInactiveVehicles: async () => {},
@@ -114,7 +114,7 @@ test('http scraper rejects inactive reconciliation after a soft lookup failure',
 
   await assert.rejects(
     scrapeWithHttp(createScrapeConfig(), {
-      cheerio,
+      parseHtml,
       fetch,
       insertOrUpdateVehicle: async (...args) => upserts.push(args),
       markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),
@@ -164,7 +164,7 @@ test('http scraper skips inactive reconciliation when scrape fails after partial
 
   await assert.rejects(
     scrapeWithHttp(createScrapeConfig({ make: 'TOYOTA' }), {
-      cheerio,
+      parseHtml,
       fetch,
       insertOrUpdateVehicle: async (...args) => upserts.push(args),
       markInactiveVehicles: async (sessionID, options) => markCalls.push({ sessionID, options }),

@@ -1,12 +1,52 @@
+const { parse: parseInventoryHtml } = require('parse5');
+
+// Inventory needs only HTML5 parsing and a few fixed tree queries. Keep
+// traversal iterative so deeply nested markup cannot exhaust the call stack.
+function* descendants(root) {
+  const stack = [];
+  function pushChildren(node) {
+    const children = node.childNodes || [];
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  }
+  pushChildren(root);
+  while (stack.length) {
+    const node = stack.pop();
+    yield node;
+    pushChildren(node);
+  }
+}
+
+function attr(node, name) {
+  return node.attrs?.find((attribute) => attribute.name === name)?.value;
+}
+
+function first(root, matches) {
+  for (const node of descendants(root)) {
+    if (matches(node)) return node;
+  }
+  return null;
+}
+
+function byId(root, id) {
+  return first(root, (node) => attr(node, 'id') === id);
+}
+
+function text(node) {
+  const parts = [];
+  for (const child of descendants(node)) {
+    if (child.nodeName === '#text') parts.push(child.value);
+  }
+  return parts.join('');
+}
+
 function normalizeSearchValue(value) {
   const normalized = String(value == null ? '' : value).trim();
   if (!normalized) return '';
   return normalized.toUpperCase() === 'ANY' ? '' : normalized;
 }
 
-function findInventoryForm($) {
-  const inventoryForm = $('#searchinventory').first();
-  return inventoryForm.length ? inventoryForm : $('form').first();
+function findInventoryForm(document) {
+  return byId(document, 'searchinventory') || first(document, (node) => node.tagName === 'form');
 }
 
 function resolveFormActionUrl(form, inventoryUrl) {
@@ -15,7 +55,7 @@ function resolveFormActionUrl(form, inventoryUrl) {
     throw new Error('Inventory URL must use HTTP or HTTPS.');
   }
 
-  const action = String(form.attr('action') || '').trim();
+  const action = String(attr(form, 'action') || '').trim();
   const actionUrl = new URL(action || inventoryUrl, inventoryBaseUrl);
   if (
     actionUrl.origin !== inventoryBaseUrl.origin ||
@@ -27,36 +67,30 @@ function resolveFormActionUrl(form, inventoryUrl) {
   return actionUrl.toString();
 }
 
-function extractHiddenInputs($, form) {
-  const hiddenInputs = {};
-  form.find('input[type="hidden"][name]').each((index, input) => {
-    const name = String($(input).attr('name') || '').trim();
-    if (name) {
-      hiddenInputs[name] = String($(input).attr('value') || '');
-    }
-  });
-  return hiddenInputs;
+function extractHiddenInputs(form) {
+  const inputs = [];
+  for (const input of descendants(form)) {
+    if (input.tagName !== 'input' || attr(input, 'type')?.toLowerCase() !== 'hidden') continue;
+    const name = String(attr(input, 'name') || '').trim();
+    if (name) inputs.push([name, String(attr(input, 'value') || '')]);
+  }
+  return Object.fromEntries(inputs);
 }
 
-function resolveFieldName($, form, selector, fallbackName) {
-  const formField = form.find(selector).first();
-  const field = formField.length ? formField : $(selector).first();
-  if (!field.length) return fallbackName;
-  return (
-    String(field.attr('name') || field.attr('id') || fallbackName).trim() ||
-    fallbackName
-  );
+function resolveFieldName(document, form, id) {
+  const field = byId(form, id) || byId(document, id);
+  if (!field) return id;
+  return String(attr(field, 'name') || attr(field, 'id') || id).trim() || id;
 }
 
-function resolveFormMeta($, inventoryUrl, previousMeta = null) {
-  const form = findInventoryForm($);
-
-  if (!form.length) {
+function resolveFormMeta(document, inventoryUrl, previousMeta = null) {
+  const form = findInventoryForm(document);
+  if (!form) {
     if (previousMeta) return previousMeta;
     throw new Error('Could not locate inventory search form in HTML response.');
   }
 
-  const method = String(form.attr('method') || 'GET').toUpperCase();
+  const method = String(attr(form, 'method') || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'POST') {
     throw new Error('Inventory search form uses an unsupported method.');
   }
@@ -64,44 +98,55 @@ function resolveFormMeta($, inventoryUrl, previousMeta = null) {
   return {
     method,
     actionUrl: resolveFormActionUrl(form, inventoryUrl),
-    hiddenInputs: extractHiddenInputs($, form),
+    hiddenInputs: extractHiddenInputs(form),
     fields: {
-      yard: resolveFieldName($, form, '#yard-id', 'yard-id'),
-      make: resolveFieldName($, form, '#car-make', 'car-make'),
-      model: resolveFieldName($, form, '#car-model', 'car-model'),
+      yard: resolveFieldName(document, form, 'yard-id'),
+      make: resolveFieldName(document, form, 'car-make'),
+      model: resolveFieldName(document, form, 'car-model'),
     },
   };
 }
 
-function extractOptionValues($, selector) {
+function extractOptionValues(document, id) {
+  const field = byId(document, id);
+  if (!field) return [];
   const values = [];
-  $(selector).first().find('option').each((index, option) => {
-    const value = String($(option).attr('value') || '').trim();
-    if (!value) return;
-    values.push(value);
-  });
+  for (const option of descendants(field)) {
+    if (option.tagName !== 'option') continue;
+    // HTML options without a value use their text (the previous parser did so).
+    const value = String(attr(option, 'value') ?? text(option)).trim();
+    if (value) values.push(value);
+  }
   return values;
 }
 
-function extractResultRows($) {
+function isInventoryRow(node) {
+  if (node.tagName !== 'tr') return false;
+  let inBody = false;
+  for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+    if (parent.tagName === 'tbody') inBody = true;
+    if (inBody && parent.tagName === 'table') return true;
+  }
+  return false;
+}
+
+function extractResultRows(document) {
   const rows = [];
-  const rowSelector = '.table-responsive table tbody tr, table tbody tr';
-
-  $(rowSelector).each((index, row) => {
-    const columns = $(row).find('td');
-    if (columns.length < 4) return;
-
-    const year = Number.parseInt($(columns[0]).text().trim(), 10);
-    const make = $(columns[1]).text().trim();
-    const model = $(columns[2]).text().trim();
-    const rowNumber = Number.parseInt($(columns[3]).text().trim(), 10);
-
-    if (Number.isNaN(year) || Number.isNaN(rowNumber) || !make || !model) {
-      return;
+  for (const row of descendants(document)) {
+    if (!isInventoryRow(row)) continue;
+    const columns = [];
+    for (const cell of descendants(row)) {
+      if (cell.tagName === 'td') columns.push(cell);
+      if (columns.length === 4) break;
     }
+    if (columns.length < 4) continue;
+    const year = Number.parseInt(text(columns[0]).trim(), 10);
+    const make = text(columns[1]).trim();
+    const model = text(columns[2]).trim();
+    const rowNumber = Number.parseInt(text(columns[3]).trim(), 10);
+    if (Number.isNaN(year) || Number.isNaN(rowNumber) || !make || !model) continue;
     rows.push({ year, make, model, rowNumber });
-  });
-
+  }
   return rows;
 }
 
@@ -112,7 +157,6 @@ function buildSubmissionPayload(
   const payload = { ...formMeta.hiddenInputs };
   const normalizedMake = normalizeSearchValue(make);
   const normalizedModel = normalizeSearchValue(model);
-
   if (hasMultipleLocations && yardId != null) {
     payload[formMeta.fields.yard] = String(yardId);
   }
@@ -128,7 +172,6 @@ function buildSubmissionPayload(
 function uniqueNonEmptyStrings(values) {
   const seen = new Set();
   const result = [];
-
   for (const value of values) {
     const normalized = String(value == null ? '' : value).trim();
     if (!normalized) continue;
@@ -145,6 +188,7 @@ module.exports = {
   extractOptionValues,
   extractResultRows,
   normalizeSearchValue,
+  parseInventoryHtml,
   resolveFormMeta,
   uniqueNonEmptyStrings,
 };

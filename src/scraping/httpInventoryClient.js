@@ -94,10 +94,10 @@ async function loadInitialInventoryPage(clientState, inventoryUrl) {
     url: inventoryUrl,
     payload: {},
   });
-  const $ = clientState.cheerio.load(html);
+  const document = clientState.parseHtml(html);
   return {
-    $,
-    formMeta: resolveFormMeta($, inventoryUrl),
+    document,
+    formMeta: resolveFormMeta(document, inventoryUrl),
   };
 }
 
@@ -117,12 +117,12 @@ async function submitSearch(
     url: formMeta.actionUrl,
     payload,
   });
-  const $ = clientState.cheerio.load(html);
-  const nextMeta = resolveFormMeta($, inventoryUrl, formMeta);
+  const document = clientState.parseHtml(html);
+  const nextMeta = resolveFormMeta(document, inventoryUrl, formMeta);
   logHttpDebug('submitSearch rows extracted', {
-    count: extractResultRows($).length,
+    count: extractResultRows(document).length,
   });
-  return { $, formMeta: nextMeta };
+  return { document, formMeta: nextMeta };
 }
 
 module.exports = {
