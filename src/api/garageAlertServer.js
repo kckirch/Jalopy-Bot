@@ -4,6 +4,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { existsSync } = require('node:fs');
 const { isAbsolute } = require('node:path');
 const { createGarageAlertStore, yards } = require('./garageAlertStore');
+const { createGaragePrivateRecords } = require('./garagePrivateRecords');
 
 const idPattern = /^[1-9]\d{16,19}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -14,13 +15,13 @@ function equal(a, b) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function readJson(req) {
+async function readJson(req, limit = maxBody) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return null;
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBody) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   try {
@@ -30,7 +31,7 @@ async function readJson(req) {
   }
 }
 
-function createGarageAlertServer({ store, token, allowedIds, ownerManage = false }) {
+function createGarageAlertServer({ store, token, allowedIds, ownerManage = false, privateRecords = null }) {
   if (!tokenPattern.test(token || '') || !allowedIds?.size || (ownerManage && allowedIds.size !== 1) || ![...allowedIds].every((id) => idPattern.test(id))) {
     throw Error('Invalid Garage alert service configuration.');
   }
@@ -47,6 +48,12 @@ function createGarageAlertServer({ store, token, allowedIds, ownerManage = false
       return;
     }
     try {
+      if (req.headers['x-garage-records-protocol'] === '1') {
+        if (req.method !== 'POST' || !ownerManage || !privateRecords) return reply(res, 404, { error: 'not-found' });
+        const input = await readJson(req, 3 * 1024 * 1024);
+        const { status, ...result } = privateRecords.handle(userId, input);
+        return reply(res, status, result);
+      }
       if (req.method === 'GET') {
         reply(res, 200, { alerts: store.list(userId), yards, canManage: ownerManage,
           ...(ownerManage && { capabilities: { ownerManage: true } }) });
@@ -75,6 +82,7 @@ if (require.main === module) {
   createGarageAlertServer({
     store: createGarageAlertStore(db), token: GARAGE_ALERTS_KEY,
     allowedIds: new Set([GARAGE_ADMIN_DISCORD_ID]), ownerManage,
+    privateRecords: ownerManage && process.env.GARAGE_PRIVATE_RECORDS_ENABLED === '1' ? createGaragePrivateRecords(db) : null,
   }).listen(port, '127.0.0.1', () => console.log('Garage alerts ready on loopback.'));
 }
 
