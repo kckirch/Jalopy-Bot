@@ -15,6 +15,7 @@
     "lint": "eslint . --max-warnings=0",
     "test": "node scripts/run-tests.js",
     "test:coverage": "node scripts/run-tests.js --coverage",
+    "backup:state": "node scripts/backup-state.js",
     "smoke:live": "node src/testing/liveScrapeSmokeTest.js"
   },
   "repository": {

@@ -22,3 +22,7 @@ coverage/
 *.log
 npm-debug.log*
 TODO.mkd
+*.jalopy-state/
+.jalopy-state-*/
+*.jalopy.aes
+*.jalopy.key
