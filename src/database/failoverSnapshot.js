@@ -80,34 +80,49 @@ function makeSnapshot({ database, output, coverage, source, expectedSavedSearche
   const parent = localDirectory(output);
   localFile(database);
   const pending = fs.mkdtempSync(path.join(parent, '.jalopy-state-'));
-  fs.chmodSync(pending, 0o700);
-  const copy = path.join(pending, databaseName);
-  const db = new DatabaseSync(database, { readOnly: true });
   try {
-    db.exec('PRAGMA busy_timeout = 10000');
-    // VACUUM INTO is a coherent read transaction including committed WAL data.
-    db.prepare('VACUUM INTO ?').run(copy);
-  } finally {
-    db.close();
+    fs.chmodSync(pending, 0o700);
+    const copy = path.join(pending, databaseName);
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 10000');
+      // VACUUM INTO is a coherent read transaction including committed WAL data.
+      db.prepare('VACUUM INTO ?').run(copy);
+    } finally {
+      db.close();
+    }
+    fs.chmodSync(copy, 0o600);
+    const state = inspectDatabase(copy);
+    if (coverage === 'full' && state.counts.saved_searches !== expectedSavedSearches) {
+      throw Error('Saved-search count disagrees with the authority; snapshot not published.');
+    }
+    const manifest = {
+      format: 1, coverage, source, createdAt: new Date().toISOString(),
+      database: databaseName, bytes: fs.statSync(copy).size,
+      sha256: fileHash(copy), ...state,
+    };
+    fs.writeFileSync(path.join(pending, manifestName), JSON.stringify(manifest, null, 2), {
+      flag: 'wx', mode: 0o600,
+    });
+    verifySnapshot(pending, { requireFull: coverage === 'full' });
+    const name = 'jalopy-' + coverage + '-' + manifest.createdAt.replace(/[:.]/g, '-') + '-' + randomUUID() + '.jalopy-state';
+    const published = path.join(parent, name);
+    fs.renameSync(pending, published);
+    return { directory: published, manifest };
+  } catch (error) {
+    // Only the directory created by this invocation is ours to remove.
+    // A rejected snapshot must never leave an unsealed database behind.
+    try {
+      if (path.dirname(path.resolve(pending)) !== path.resolve(parent) ||
+          !path.basename(pending).startsWith('.jalopy-state-')) {
+        throw Error('Refusing to clean an unexpected staging directory.', { cause: error });
+      }
+      fs.rmSync(pending, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Snapshot rejected and staging cleanup failed.', { cause: cleanupError });
+    }
+    throw error;
   }
-  fs.chmodSync(copy, 0o600);
-  const state = inspectDatabase(copy);
-  if (coverage === 'full' && state.counts.saved_searches !== expectedSavedSearches) {
-    throw Error('Saved-search count disagrees with the authority; snapshot not published.');
-  }
-  const manifest = {
-    format: 1, coverage, source, createdAt: new Date().toISOString(),
-    database: databaseName, bytes: fs.statSync(copy).size,
-    sha256: fileHash(copy), ...state,
-  };
-  fs.writeFileSync(path.join(pending, manifestName), JSON.stringify(manifest, null, 2), {
-    flag: 'wx', mode: 0o600,
-  });
-  verifySnapshot(pending, { requireFull: coverage === 'full' });
-  const name = 'jalopy-' + coverage + '-' + manifest.createdAt.replace(/[:.]/g, '-') + '-' + randomUUID() + '.jalopy-state';
-  const published = path.join(parent, name);
-  fs.renameSync(pending, published);
-  return { directory: published, manifest };
 }
 
 function readManifest(dir) {

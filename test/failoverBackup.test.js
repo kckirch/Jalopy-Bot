@@ -76,6 +76,23 @@ test('a partial emergency snapshot cannot be declared full by missing or mismatc
   assert.equal(verifySnapshot(partial.directory).coverage, 'inventory-only');
 });
 
+test('failed snapshot removes only its own staging and preserves the prior generation', t => {
+  const f = setup(t);
+  const good = snapshot(f);
+  const old = fs.mkdtempSync(path.join(f.dir, '.jalopy-state-'));
+  fs.writeFileSync(path.join(old, 'sentinel'), 'pre-existing stage');
+  const before = fs.readdirSync(f.dir).sort();
+  assert.throws(() => snapshot(f, { expectedSavedSearches: 2 }), /disagrees/);
+  assert.deepEqual(fs.readdirSync(f.dir).sort(), before);
+  assert.equal(f.db.prepare('SELECT id FROM saved_searches').get().id, 7);
+  assert.equal(verifySnapshot(good.directory, { requireFull: true }).sha256, good.manifest.sha256);
+  assert.equal(fs.readFileSync(path.join(old, 'sentinel'), 'utf8'), 'pre-existing stage');
+  f.db.exec('DROP TABLE notification_deliveries');
+  const afterDrop = fs.readdirSync(f.dir).sort();
+  assert.throws(() => snapshot(f), /missing/);
+  assert.deepEqual(fs.readdirSync(f.dir).sort(), afterDrop);
+  assert.equal(verifySnapshot(good.directory, { requireFull: true }).sha256, good.manifest.sha256);
+});
 test('modified backup fails verification and cannot be sealed', async t => {
   const f = setup(t);
   const s = snapshot(f);
